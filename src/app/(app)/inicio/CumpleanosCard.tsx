@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { Cake, ChevronLeft, ChevronRight, Mail } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { getInitials, type BirthdayContact } from "@/lib/contacts";
@@ -14,7 +14,7 @@ const CAMBIO_PROXIMOS_MS = 4000;
 /**
  * Birthdays on the home page (Inicio redesign, 2026-11-28): today's, standing
  * up with its photo and the WhatsApp and email icons to congratulate, and
- * the next ones as spheres, the next birthday in the middle and larger.
+ * the next ones in a 3D coverflow of spheres.
  */
 export function CumpleanosCard({ hoy, proximos, hoyIso }: { hoy: BirthdayContact[]; proximos: BirthdayContact[]; hoyIso: string }) {
   return (
@@ -112,16 +112,31 @@ function HoyCumple({ contactos }: { contactos: BirthdayContact[] }) {
   );
 }
 
-const TAMANOS = [
-  { esfera: "size-20 sm:size-24", anillo: "bg-[#04B1AF] p-1 shadow-[0_10px_24px_rgba(4,177,175,0.28)]", texto: "text-sm font-bold", fecha: "font-semibold text-[#036E6C] dark:text-[#5FD6D4]", opacidad: "" },
-  { esfera: "size-14 sm:size-[72px]", anillo: "bg-[#04B1AF]/30 p-[3px]", texto: "text-xs font-semibold", fecha: "text-muted-foreground", opacidad: "opacity-90" },
-  { esfera: "size-12 sm:size-14", anillo: "bg-[#04B1AF]/20 p-[3px]", texto: "text-xs font-medium", fecha: "text-muted-foreground", opacidad: "opacity-55" },
-];
+// The 3D coverflow the user liked (restored 2026-11-28): the big sphere
+// slides to the side shrinking into depth, the outer ones blur, and the
+// edges fade out.
+const GEOMETRIA = {
+  ancho: { perspective: 1100, scaleStep: 0.17, maxVisible: 2, depth: 80, stepX: 120, tilt: 12 },
+  angosto: { perspective: 800, scaleStep: 0.24, maxVisible: 1, depth: 70, stepX: 96, tilt: 12 },
+};
+const TRANSICION = "transform 0.6s cubic-bezier(0.22, 1, 0.36, 1), filter 0.6s ease, opacity 0.6s ease";
+const CONSULTA_ANCHO = "(min-width: 640px)";
+
+function suscribirAncho(avisar: () => void) {
+  if (typeof window.matchMedia !== "function") return () => {};
+  const mq = window.matchMedia(CONSULTA_ANCHO);
+  mq.addEventListener("change", avisar);
+  return () => mq.removeEventListener("change", avisar);
+}
+const esAncho = () => (typeof window.matchMedia === "function" ? window.matchMedia(CONSULTA_ANCHO).matches : true);
 
 function Proximos({ contactos, hoy }: { contactos: BirthdayContact[]; hoy: Date }) {
   const [activo, setActivo] = useState(0);
+  const ancho = useSyncExternalStore(suscribirAncho, esAncho, () => true);
+  const g = ancho ? GEOMETRIA.ancho : GEOMETRIA.angosto;
   const n = contactos.length;
   const a = activo % n;
+  const actual = contactos[a];
 
   useEffect(() => {
     if (n < 2) return;
@@ -129,19 +144,8 @@ function Proximos({ contactos, hoy }: { contactos: BirthdayContact[]; hoy: Date 
     return () => window.clearInterval(id);
   }, [n]);
 
-  // Up to two on each side of the next birthday, wrapping around the list.
-  const visibles = contactos
-    .map((c, i) => {
-      let rel = i - a;
-      if (rel > n / 2) rel -= n;
-      if (rel < -n / 2) rel += n;
-      return { c, rel };
-    })
-    .filter((v) => Math.abs(v.rel) <= 2)
-    .sort((x, y) => x.rel - y.rel);
-
   return (
-    <div className="flex min-w-0 flex-1 flex-col justify-center gap-3">
+    <div className="flex min-w-0 flex-1 flex-col justify-center gap-2">
       <p className="text-sm font-semibold text-muted-foreground">Próximos cumpleaños</p>
       <div className="flex items-center gap-1.5">
         {n > 1 && (
@@ -149,42 +153,69 @@ function Proximos({ contactos, hoy }: { contactos: BirthdayContact[]; hoy: Date 
             type="button"
             aria-label="Anterior"
             onClick={() => setActivo((x) => (x - 1 + n) % n)}
-            className="flex size-11 shrink-0 items-center justify-center rounded-full border bg-card text-muted-foreground transition-colors hover:bg-muted"
+            className="z-10 flex size-11 shrink-0 items-center justify-center rounded-full border bg-card text-muted-foreground transition-colors hover:bg-muted"
           >
             <ChevronLeft className="size-[18px]" />
           </button>
         )}
-        <ul className="flex min-w-0 flex-1 items-end justify-evenly gap-1 overflow-hidden py-2">
-          {visibles.map(({ c, rel }) => {
-            const t = TAMANOS[Math.min(Math.abs(rel), 2)];
-            return (
-              <li key={c.id} className={`flex min-w-0 flex-col items-center gap-1.5 text-center transition-opacity ${t.opacidad} ${Math.abs(rel) === 2 ? "hidden md:flex" : ""}`}>
+        <div
+          className="relative h-[200px] min-w-0 flex-1 overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_15%,black_85%,transparent)] sm:h-[220px]"
+          style={{ perspective: `${g.perspective}px` }}
+        >
+          <div className="relative size-full" style={{ transformStyle: "preserve-3d" }}>
+            {contactos.map((c, i) => {
+              let rel = i - a;
+              if (rel > n / 2) rel -= n;
+              if (rel < -n / 2) rel += n;
+              const ax = Math.abs(rel);
+              const visible = ax <= g.maxVisible;
+              const centro = rel === 0;
+              return (
                 <BirthdayContactModal
+                  key={c.id}
                   contact={c}
                   trigger={
-                    <button type="button" aria-label={`Ver a ${c.name}`} className={`rounded-full ${t.anillo}`}>
-                      <Avatar className={`${t.esfera} border-[3px] border-white dark:border-card`}>
+                    <button
+                      type="button"
+                      aria-label={`Ver a ${c.name}`}
+                      aria-hidden={!visible}
+                      tabIndex={visible ? 0 : -1}
+                      className={`absolute top-1/2 left-1/2 rounded-full ${centro ? "bg-[#04B1AF] p-1 shadow-[0_12px_28px_rgba(4,177,175,0.32)]" : "bg-[#04B1AF]/25 p-[3px]"}`}
+                      style={{
+                        transform: `translate(-50%, -50%) translateX(${rel * g.stepX}px) translateZ(${-ax * g.depth}px) rotateY(${-rel * g.tilt}deg) scale(${Math.max(0.45, 1 - ax * g.scaleStep)})`,
+                        filter: `blur(${ax >= 2 ? 3 : ax === 1 ? 0.5 : 0}px)`,
+                        opacity: visible ? 1 - ax * 0.2 : 0,
+                        zIndex: 10 - ax,
+                        transition: TRANSICION,
+                        pointerEvents: visible ? "auto" : "none",
+                      }}
+                    >
+                      <Avatar className="size-28 border-4 border-white sm:size-32 dark:border-card">
                         <AvatarImage src={c.photo_url ?? undefined} alt="" className="object-cover" />
-                        <AvatarFallback className="font-bold">{getInitials(c.name)}</AvatarFallback>
+                        <AvatarFallback className="text-3xl font-bold">{getInitials(c.name)}</AvatarFallback>
                       </Avatar>
                     </button>
                   }
                 />
-                <span className={`max-w-20 truncate sm:max-w-28 ${t.texto}`}>{c.name}</span>
-                {c.birth_date && <span className={`text-xs ${t.fecha}`}>{fechaCumpleCorta(c.birth_date, hoy)}</span>}
-              </li>
-            );
-          })}
-        </ul>
+              );
+            })}
+          </div>
+        </div>
         {n > 1 && (
           <button
             type="button"
             aria-label="Siguiente"
             onClick={() => setActivo((x) => (x + 1) % n)}
-            className="flex size-11 shrink-0 items-center justify-center rounded-full border bg-card text-muted-foreground transition-colors hover:bg-muted"
+            className="z-10 flex size-11 shrink-0 items-center justify-center rounded-full border bg-card text-muted-foreground transition-colors hover:bg-muted"
           >
             <ChevronRight className="size-[18px]" />
           </button>
+        )}
+      </div>
+      <div key={actual.id} className="animate-in fade-in-0 text-center duration-500" aria-live="polite">
+        <p className="text-base font-bold">{actual.name}</p>
+        {actual.birth_date && (
+          <p className="text-sm font-semibold text-[#036E6C] dark:text-[#5FD6D4]">{fechaCumpleCorta(actual.birth_date, hoy)}</p>
         )}
       </div>
       {n > 1 && (
