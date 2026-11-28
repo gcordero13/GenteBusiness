@@ -116,8 +116,8 @@ function HoyCumple({ contactos }: { contactos: BirthdayContact[] }) {
 // slides to the side shrinking into depth, the outer ones blur, and the
 // edges fade out.
 const GEOMETRIA = {
-  ancho: { perspective: 1100, scaleStep: 0.17, maxVisible: 2, depth: 80, stepX: 120, tilt: 12 },
-  angosto: { perspective: 800, scaleStep: 0.24, maxVisible: 1, depth: 70, stepX: 96, tilt: 12 },
+  ancho: { perspective: 1300, scaleStep: 0.17, maxVisible: 2, depth: 90, stepX: 160, tilt: 12 },
+  angosto: { perspective: 900, scaleStep: 0.24, maxVisible: 1, depth: 70, stepX: 112, tilt: 12 },
 };
 const TRANSICION = "transform 0.6s cubic-bezier(0.22, 1, 0.36, 1), filter 0.6s ease, opacity 0.6s ease";
 const CONSULTA_ANCHO = "(min-width: 640px)";
@@ -159,7 +159,7 @@ function Proximos({ contactos, hoy }: { contactos: BirthdayContact[]; hoy: Date 
           </button>
         )}
         <div
-          className="relative h-[200px] min-w-0 flex-1 overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_15%,black_85%,transparent)] sm:h-[220px]"
+          className="relative h-[230px] min-w-0 flex-1 overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_12%,black_88%,transparent)] sm:h-[280px]"
           style={{ perspective: `${g.perspective}px` }}
         >
           <div className="relative size-full" style={{ transformStyle: "preserve-3d" }}>
@@ -190,9 +190,9 @@ function Proximos({ contactos, hoy }: { contactos: BirthdayContact[]; hoy: Date 
                         pointerEvents: visible ? "auto" : "none",
                       }}
                     >
-                      <Avatar className="size-28 border-4 border-white sm:size-32 dark:border-card">
+                      <Avatar className="size-36 border-4 border-white sm:size-44 dark:border-card">
                         <AvatarImage src={c.photo_url ?? undefined} alt="" className="object-cover" />
-                        <AvatarFallback className="text-3xl font-bold">{getInitials(c.name)}</AvatarFallback>
+                        <AvatarFallback className="text-4xl font-bold sm:text-5xl">{getInitials(c.name)}</AvatarFallback>
                       </Avatar>
                     </button>
                   }
@@ -213,7 +213,7 @@ function Proximos({ contactos, hoy }: { contactos: BirthdayContact[]; hoy: Date 
         )}
       </div>
       <div key={actual.id} className="animate-in fade-in-0 text-center duration-500" aria-live="polite">
-        <p className="text-base font-bold">{actual.name}</p>
+        <p className="text-lg font-bold">{actual.name}</p>
         {actual.birth_date && (
           <p className="text-sm font-semibold text-[#036E6C] dark:text-[#5FD6D4]">{fechaCumpleCorta(actual.birth_date, hoy)}</p>
         )}
