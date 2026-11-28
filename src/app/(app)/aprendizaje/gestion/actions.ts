@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { createSharePointUploadSession } from "@/lib/sharepoint";
 import { validateUpload, type UploadKind } from "@/lib/aprendizaje/files";
 import { toCursoDetail, toGestionCursoRow, type RawCurso } from "@/lib/aprendizaje/mapCurso";
@@ -574,6 +575,27 @@ export async function setTutorialActivo(id: string, active: boolean): Promise<Ac
     .from("aprendizaje_tutoriales")
     .update({ active, updated_at: new Date().toISOString() })
     .eq("id", id);
+  if (error) return { error: error.message };
+  revalidateTutoriales();
+  return {};
+}
+
+/**
+ * Shows the tutorial again to everyone who may see it, even those who already
+ * closed it (user, 2026-11-28): for when a module's options improve. Whoever
+ * gets the module later sees it then anyway. The closed-pop-up records have
+ * no policies (written only by a definer function), hence the admin client
+ * once the manager check passed.
+ */
+export async function mostrarTutorialDeNuevo(id: string): Promise<ActionResult> {
+  const ctx = await managerClient();
+  if (!ctx) return { error: "No autorizado" };
+  const { error: activarError } = await ctx.supabase
+    .from("aprendizaje_tutoriales")
+    .update({ active: true, updated_at: new Date().toISOString() })
+    .eq("id", id);
+  if (activarError) return { error: activarError.message };
+  const { error } = await createAdminClient().from("aprendizaje_tutoriales_vistos").delete().eq("tutorial_id", id);
   if (error) return { error: error.message };
   revalidateTutoriales();
   return {};

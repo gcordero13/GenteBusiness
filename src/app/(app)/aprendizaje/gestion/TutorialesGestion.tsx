@@ -2,14 +2,14 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { ImageIcon, MonitorPlay, Pencil, Plus, Trash2 } from "lucide-react";
+import { ImageIcon, MonitorPlay, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { FIELD_CLASS_NAME, type ModuloOption, type Tutorial } from "@/lib/aprendizaje/types";
 import { tieneVideo } from "@/lib/aprendizaje/tutoriales";
-import { deleteTutorial, saveTutorial, setTutorialActivo, type TutorialMedio } from "./actions";
+import { deleteTutorial, mostrarTutorialDeNuevo, saveTutorial, setTutorialActivo, type TutorialMedio } from "./actions";
 import { SharePointUploadButton } from "./[cursoId]/SharePointUploadButton";
 
 /**
@@ -25,14 +25,19 @@ export function TutorialesGestion({ tutoriales, modulos }: { tutoriales: Tutoria
   const router = useRouter();
   const [editando, setEditando] = useState<Tutorial | "nuevo" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
-  function run(action: () => Promise<{ error?: string }>) {
+  function run(action: () => Promise<{ error?: string }>, ok?: string) {
     setError(null);
+    setAviso(null);
     startTransition(async () => {
       const result = await action();
       if (result.error) setError(result.error);
-      else router.refresh();
+      else {
+        if (ok) setAviso(ok);
+        router.refresh();
+      }
     });
   }
 
@@ -45,7 +50,8 @@ export function TutorialesGestion({ tutoriales, modulos }: { tutoriales: Tutoria
           </h2>
           <p className="text-sm text-muted-foreground">
             Un nombre, el módulo y un video o una imagen. Solo los ve quien tiene permiso en ese módulo: en Aprende y en un
-            aviso al abrir la plataforma.
+            aviso al abrir la plataforma, hasta que lo cierra. Quien recibe el permiso después, lo ve entonces. Si el módulo
+            mejora, usa «Mostrar de nuevo» para que lo vean otra vez quienes ya lo cerraron.
           </p>
         </div>
         <Button onClick={() => setEditando("nuevo")} className="gap-1.5 bg-[#036E6C] text-white hover:bg-[#024E4D]">
@@ -54,6 +60,7 @@ export function TutorialesGestion({ tutoriales, modulos }: { tutoriales: Tutoria
         </Button>
       </div>
       {error && <p className="text-sm text-destructive">{error}</p>}
+      {aviso && <p className="text-sm text-emerald-700 dark:text-emerald-400">{aviso}</p>}
 
       {tutoriales.length === 0 ? (
         <p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
@@ -82,6 +89,25 @@ export function TutorialesGestion({ tutoriales, modulos }: { tutoriales: Tutoria
                 />
                 Activo
               </label>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={isPending}
+                className="gap-1.5"
+                title="Vuelve a salir en el aviso al abrir la plataforma, también a quienes ya lo cerraron"
+                onClick={() => {
+                  if (
+                    confirm(
+                      `¿Mostrar de nuevo "${t.title}"? Les vuelve a salir al abrir la plataforma a todos los que pueden verlo, aunque ya lo hayan cerrado.`,
+                    )
+                  ) {
+                    run(() => mostrarTutorialDeNuevo(t.id), `«${t.title}» se mostrará de nuevo al abrir la plataforma.`);
+                  }
+                }}
+              >
+                <RotateCcw className="size-3.5" />
+                Mostrar de nuevo
+              </Button>
               <Button size="sm" variant="outline" onClick={() => setEditando(t)} className="gap-1.5">
                 <Pencil className="size-3.5" />
                 Editar

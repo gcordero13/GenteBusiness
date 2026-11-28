@@ -5,6 +5,7 @@ import type { Tutorial } from "@/lib/aprendizaje/types";
 const saveTutorial = vi.fn();
 const setTutorialActivo = vi.fn();
 const deleteTutorial = vi.fn();
+const mostrarTutorialDeNuevo = vi.fn();
 const startUpload = vi.fn();
 const uploadFileInChunks = vi.fn();
 const refresh = vi.fn();
@@ -14,6 +15,7 @@ vi.mock("./actions", () => ({
   saveTutorial: (...a: unknown[]) => saveTutorial(...a),
   setTutorialActivo: (...a: unknown[]) => setTutorialActivo(...a),
   deleteTutorial: (...a: unknown[]) => deleteTutorial(...a),
+  mostrarTutorialDeNuevo: (...a: unknown[]) => mostrarTutorialDeNuevo(...a),
   startUpload: (...a: unknown[]) => startUpload(...a),
 }));
 vi.mock("@/lib/aprendizaje/chunkedUpload", () => ({ uploadFileInChunks: (...a: unknown[]) => uploadFileInChunks(...a) }));
@@ -107,6 +109,25 @@ describe("TutorialesGestion", () => {
   it("an existing Mi perfil tutorial opens with Mi perfil chosen", () => {
     render(<TutorialesGestion tutoriales={[{ ...VIDEO, moduleKey: null, moduleLabel: "Mi perfil" }]} modulos={MODULOS} />);
     expect(screen.getByText("Mi perfil · Video")).toBeTruthy();
+  });
+
+  it("shows a tutorial again to everyone, after confirming", async () => {
+    mostrarTutorialDeNuevo.mockResolvedValue({});
+    const confirmar = vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<TutorialesGestion tutoriales={[VIDEO]} modulos={MODULOS} />);
+    fireEvent.click(screen.getByRole("button", { name: /Mostrar de nuevo/ }));
+    expect(confirmar).toHaveBeenCalled();
+    await waitFor(() => expect(mostrarTutorialDeNuevo).toHaveBeenCalledWith("t1"));
+    expect(await screen.findByText(/se mostrará de nuevo al abrir la plataforma/)).toBeTruthy();
+    confirmar.mockRestore();
+  });
+
+  it("does nothing when the confirmation is cancelled", () => {
+    const confirmar = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(<TutorialesGestion tutoriales={[VIDEO]} modulos={MODULOS} />);
+    fireEvent.click(screen.getByRole("button", { name: /Mostrar de nuevo/ }));
+    expect(mostrarTutorialDeNuevo).not.toHaveBeenCalled();
+    confirmar.mockRestore();
   });
 
   it("can't be created without choosing the module", () => {
