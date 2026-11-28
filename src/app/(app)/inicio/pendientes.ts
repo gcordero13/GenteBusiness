@@ -1,0 +1,87 @@
+import "server-only";
+import { createClient } from "@/lib/supabase/server";
+import { tareasPendientes, type PendienteInicio } from "@/lib/inicio";
+
+type Supabase = Awaited<ReturnType<typeof createClient>>;
+
+/**
+ * What the bell counts (Inicio redesign, 2026-11-28; GoServices left out at
+ * the user's request): tasks assigned to me in Proyectos, vacation requests
+ * waiting for my authorization, new reports (only for who can see them) and
+ * courses I haven't finished. Everything goes through the user's own client,
+ * so RLS and the modules' permissions decide what is counted; a failing
+ * query just leaves its line out instead of breaking the home page.
+ */
+export async function cargarPendientes(supabase: Supabase, userId: string, hoyIso: string): Promise<PendienteInicio[]> {
+  const [tareas, vacaciones, reportes, cursos] = await Promise.all([
+    contarTareas(supabase, userId, hoyIso),
+    contarVacaciones(supabase, userId),
+    contarReportes(supabase),
+    contarCursos(supabase, userId),
+  ]);
+  return [tareas, vacaciones, reportes, cursos].filter((p): p is PendienteInicio => p !== null && p.n > 0);
+}
+
+async function contarTareas(supabase: Supabase, userId: string, hoyIso: string): Promise<PendienteInicio | null> {
+  const { data, error } = await supabase
+    .from("plan_tareas")
+    .select("due_date, percent_complete, plan_estados(kind)")
+    .eq("assignee_id", userId);
+  if (error || !data) return null;
+  const { abiertas, vencidas } = tareasPendientes(
+    data.map((t) => {
+      const estado = t.plan_estados as unknown as { kind: string | null } | { kind: string | null }[] | null;
+      const kind = Array.isArray(estado) ? estado[0]?.kind : estado?.kind;
+      return { due_date: t.due_date as string | null, percent_complete: t.percent_complete as number | null, estado_kind: kind ?? null };
+    }),
+    hoyIso,
+  );
+  return {
+    clave: "tareas",
+    titulo: abiertas === 1 ? "Tarea asignada en Proyectos" : "Tareas asignadas en Proyectos",
+    n: abiertas,
+    nota: vencidas > 0 ? `${vencidas} ${vencidas === 1 ? "vencida" : "vencidas"}` : null,
+    alerta: vencidas > 0,
+    href: "/planificacion",
+  };
+}
+
+async function contarVacaciones(supabase: Supabase, userId: string): Promise<PendienteInicio | null> {
+  const [{ data: flags }, { data, error }] = await Promise.all([
+    supabase.rpc("get_my_module_permissions", { p_module_key: "solicitudes_vacaciones" }),
+    supabase
+      .from("vacation_requests")
+      .select("status, supervisor_app_user_id")
+      .in("status", ["pendiente_supervisor", "pendiente_rrhh"]),
+  ]);
+  if (error || !data) return null;
+  const puedeAutorizar = Boolean(flags?.[0]?.can_authorize);
+  // The same rule as the Vacaciones page: the supervisor's step, or Gestión
+  // Humana's step for whoever may authorize.
+  const n = data.filter(
+    (r) =>
+      (r.status === "pendiente_supervisor" && r.supervisor_app_user_id === userId) ||
+      (r.status === "pendiente_rrhh" && puedeAutorizar),
+  ).length;
+  return { clave: "vacaciones", titulo: "Vacaciones por autorizar", n, nota: "Esperan tu autorización", alerta: false, href: "/solicitudes/vacaciones" };
+}
+
+async function contarReportes(supabase: Supabase): Promise<PendienteInicio | null> {
+  const { data: puedeVer } = await supabase.rpc("can_view_complaints");
+  if (!puedeVer) return null;
+  const { count, error } = await supabase.from("complaints").select("id", { count: "exact", head: true }).eq("status", "nuevo");
+  if (error) return null;
+  const n = count ?? 0;
+  return { clave: "reportes", titulo: n === 1 ? "Reporte recibido" : "Reportes recibidos", n, nota: "Sin revisar", alerta: false, href: "/quejas?status=nuevo" };
+}
+
+async function contarCursos(supabase: Supabase, userId: string): Promise<PendienteInicio | null> {
+  const { count, error } = await supabase
+    .from("aprendizaje_inscripciones")
+    .select("curso_id", { count: "exact", head: true })
+    .eq("app_user_id", userId)
+    .is("completed_at", null);
+  if (error) return null;
+  const n = count ?? 0;
+  return { clave: "cursos", titulo: n === 1 ? "Curso sin terminar" : "Cursos sin terminar", n, nota: "En Aprende", alerta: false, href: "/aprendizaje" };
+}

@@ -15,12 +15,10 @@ const AUTOPLAY_MS = 6 * 1000;
 
 export function NewsWidget({ items }: { items: NewsItem[] }) {
   const n = items.length;
-  const [active, setActive] = useState(0);
+  const [activeRaw, setActive] = useState(0);
   const [openItem, setOpenItem] = useState<NewsItem | null>(null);
-
-  useEffect(() => {
-    setActive((a) => Math.max(0, Math.min(n - 1, a)));
-  }, [n]);
+  // Kept inside the list even if it shrinks, without a state reset.
+  const active = n > 0 ? activeRaw % n : 0;
 
   useEffect(() => {
     if (n < 2 || openItem) return;
@@ -35,7 +33,8 @@ export function NewsWidget({ items }: { items: NewsItem[] }) {
   const item = items[active];
 
   return (
-    <div className="animate-in fade-in-0 slide-in-from-bottom-4 flex h-full min-h-[280px] flex-col overflow-hidden rounded-2xl border border-[#04B1AF]/20 bg-[#04B1AF]/5 p-4 duration-700">
+    // Sits inside the home page's Noticias card (Inicio redesign, 2026-11-28).
+    <div className="flex min-h-[200px] flex-1 flex-col">
       <div className="relative min-h-0 flex-1">
         {item.image_url ? (
           <button
