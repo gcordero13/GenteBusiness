@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { decideSupplyRequest, type SupplyRequestRow } from "./actions";
+import { mostrarGuardado } from "@/components/Guardado";
 
 // Shown on everyone's own /suministros page when they're the approver for
 // at least one pending request — approval isn't gated by any permission
@@ -51,6 +52,7 @@ export function ApprovalsPanel({ requests }: { requests: SupplyRequestRow[] }) {
         return;
       }
       setOpen(null);
+      mostrarGuardado("Solicitud aprobada");
       router.refresh();
     });
   }
@@ -69,15 +71,19 @@ export function ApprovalsPanel({ requests }: { requests: SupplyRequestRow[] }) {
         return;
       }
       setOpen(null);
+      mostrarGuardado("Solicitud rechazada");
       router.refresh();
     });
   }
 
   return (
-    <div className="rounded-2xl border border-[#04B1AF]/30 bg-[#04B1AF]/[0.04] p-4 shadow-sm">
-      <h3 className="mb-3 text-sm font-semibold text-foreground">
-        Solicitudes para tu aprobación ({requests.length})
+    <div className="rounded-2xl border border-orange-200 bg-orange-50 p-4 shadow-sm">
+      <h3 className="text-sm font-bold text-orange-900">
+        {requests.length === 1
+          ? "1 solicitud de tu equipo espera tu aprobación"
+          : `${requests.length} solicitudes de tu equipo esperan tu aprobación`}
       </h3>
+      <p className="mb-3 text-xs text-orange-800">Toca una para revisarla, ajustar cantidades y aprobarla o rechazarla.</p>
       <div className="space-y-2.5">
         {requests.map((r) => (
           <button

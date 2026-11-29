@@ -1,18 +1,15 @@
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { formatTenure } from "@/lib/contacts";
+import { formatTenure, getBusinessToday } from "@/lib/contacts";
+import { saldoVacaciones } from "@/lib/vacationEntitlement";
 import { NewVacationRequestDialog } from "./NewVacationRequestDialog";
-import { SolicitudesHeroBanner } from "./SolicitudesHeroBanner";
-import { SolicitudesProfileHeader } from "./SolicitudesProfileHeader";
-import { SolicitudesSummaryCards } from "./SolicitudesSummaryCards";
+import { PermisosEncabezado, PermisosResumen } from "./PermisosResumen";
 import { SolicitudesTicketExplorer } from "./SolicitudesTicketExplorer";
 import { resolveSupervisorChain } from "@/lib/resolveVacationSupervisor";
 import type { SignatureWithUrl } from "@/app/(app)/(admin)/document-stamps/page";
 import {
   countOwnRequestsInProgress,
-  findLastTakenVacation,
   findNextApprovedVacation,
-  summarizeApprovedDaysForYear,
   summarizeAwaitingMyApproval,
 } from "@/lib/vacationRequestSummary";
 
@@ -86,61 +83,48 @@ export default async function VacationRequestsPage() {
   );
 
   const today = new Date();
-  const year = today.getFullYear();
-  const todayIso = today.toISOString().slice(0, 10);
+  // Dominican calendar day (the server runs in UTC).
+  const todayIso = getBusinessToday().toISOString().slice(0, 10);
 
   const allRequests = requests ?? [];
+  const ownRequests = allRequests.filter((r) => r.requester_app_user_id === user!.id);
   const inProgressCount = countOwnRequestsInProgress(allRequests, user!.id);
   const approval = summarizeAwaitingMyApproval(allRequests, user!.id, canAuthorize);
-  const approvedDays = summarizeApprovedDaysForYear(allRequests, user!.id, year);
-  const lastVacation = findLastTakenVacation(allRequests, user!.id, todayIso);
   const nextVacation = findNextApprovedVacation(allRequests, user!.id, todayIso);
-
-  // The profile sidebar shows "Última vacación" itself, so the summary
-  // cards only need it as a fallback when there's no sidebar to show it in
-  // (no matching contacts row for this user).
-  const content = (
-    <div className="space-y-6">
-      <SolicitudesHeroBanner>
-        <NewVacationRequestDialog
-          triggerClassName="border-transparent bg-white text-teal-800 shadow-md hover:bg-white/90"
-          supervisorOptions={supervisorOptions}
-        />
-      </SolicitudesHeroBanner>
-      <SolicitudesSummaryCards
-        year={year}
-        inProgressCount={inProgressCount}
-        approval={approval}
-        approvedDays={approvedDays}
-        lastVacation={myContact ? null : lastVacation}
-        nextVacation={nextVacation}
-      />
-      <SolicitudesTicketExplorer
-        requests={allRequests}
-        attachmentUrlByRequestId={Object.fromEntries(attachmentUrlByRequestId)}
-        signatures={signatures}
-        userId={user!.id}
-        canAuthorize={canAuthorize}
-      />
-    </div>
-  );
+  // Vacation days under the company rule: 14 working days from 1 to 4 years
+  // of service, 18 from 5, renewed on each hire anniversary.
+  const saldo = myContact?.hire_date ? saldoVacaciones(myContact.hire_date, todayIso, ownRequests) : null;
 
   return (
-    <div className="w-full min-w-0 p-4 sm:p-6 lg:p-8">
-      {myContact ? (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[280px_1fr]">
-          <SolicitudesProfileHeader
-            name={`${myContact.first_name} ${myContact.last_name}`}
-            position={myContact.position}
-            photoUrl={myContact.photo_url}
-            tenure={myContact.hire_date ? formatTenure(myContact.hire_date, today) : null}
-            lastVacation={lastVacation}
+    <div className="min-h-full bg-gradient-to-b from-[#04B1AF]/[0.06] via-transparent to-transparent">
+      <div className="w-full min-w-0 space-y-4 p-4 sm:p-6">
+        <PermisosEncabezado
+          name={myContact ? `${myContact.first_name} ${myContact.last_name}` : null}
+          position={myContact?.position ?? null}
+          photoUrl={myContact?.photo_url ?? null}
+          tenure={myContact?.hire_date ? formatTenure(myContact.hire_date, today) : null}
+        >
+          <NewVacationRequestDialog
+            triggerClassName="bg-[#036E6C] text-white hover:bg-[#036E6C]/90"
+            supervisorOptions={supervisorOptions}
+            saldo={saldo}
           />
-          {content}
-        </div>
-      ) : (
-        content
-      )}
+        </PermisosEncabezado>
+        <PermisosResumen
+          saldo={saldo}
+          hoyIso={todayIso}
+          inProgressCount={inProgressCount}
+          approval={approval}
+          nextVacation={nextVacation}
+        />
+        <SolicitudesTicketExplorer
+          requests={allRequests}
+          attachmentUrlByRequestId={Object.fromEntries(attachmentUrlByRequestId)}
+          signatures={signatures}
+          userId={user!.id}
+          canAuthorize={canAuthorize}
+        />
+      </div>
     </div>
   );
 }

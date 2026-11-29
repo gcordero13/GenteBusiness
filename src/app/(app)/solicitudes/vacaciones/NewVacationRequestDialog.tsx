@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/select";
 import { createVacationRequest, type SolicitudTipo } from "./actions";
 import type { SupervisorChainOption } from "@/lib/resolveVacationSupervisor";
+import { diasLaborables, fechaRegreso, type SaldoVacaciones } from "@/lib/vacationEntitlement";
 
 const TIPO_OPTIONS: { value: SolicitudTipo; label: string }[] = [
   { value: "vacaciones", label: "Vacaciones" },
@@ -36,13 +37,15 @@ const TIPO_OPTIONS: { value: SolicitudTipo; label: string }[] = [
 interface Props {
   triggerClassName?: string;
   supervisorOptions: SupervisorChainOption[];
+  /** The requester's vacation balance (company rule); null without a hire date. */
+  saldo?: SaldoVacaciones | null;
 }
 
-export function NewVacationRequestDialog({ triggerClassName, supervisorOptions }: Props) {
+export function NewVacationRequestDialog({ triggerClassName, supervisorOptions, saldo = null }: Props) {
   const [open, setOpen] = useState(false);
   const [tipo, setTipo] = useState<SolicitudTipo>("vacaciones");
   const [supervisorAppUserId, setSupervisorAppUserId] = useState(supervisorOptions[0]?.appUserId ?? "");
-  const [period, setPeriod] = useState("");
+  const [period, setPeriod] = useState(saldo?.etiqueta ?? "");
   const [daysRequested, setDaysRequested] = useState("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -56,10 +59,25 @@ export function NewVacationRequestDialog({ triggerClassName, supervisorOptions }
 
   const isVacaciones = tipo === "vacaciones";
 
+  // Picking the dates fills in the working days (Mon-Fri), the return date
+  // and what's left of the period - all still editable (holidays aren't
+  // known here).
+  function cambiarFechas(desde: string, hasta: string) {
+    setDateFrom(desde);
+    setDateTo(hasta);
+    if (!isVacaciones || !desde || !hasta) return;
+    const dias = diasLaborables(desde, hasta);
+    if (dias > 0) {
+      setDaysRequested(String(dias));
+      setReturnDate(fechaRegreso(hasta));
+      if (saldo && saldo.corresponden > 0) setDaysPending(String(Math.max(0, saldo.disponibles - dias)));
+    }
+  }
+
   function reset() {
     setTipo("vacaciones");
     setSupervisorAppUserId(supervisorOptions[0]?.appUserId ?? "");
-    setPeriod("");
+    setPeriod(saldo?.etiqueta ?? "");
     setDaysRequested("");
     setDateFrom("");
     setDateTo("");
@@ -188,22 +206,27 @@ export function NewVacationRequestDialog({ triggerClassName, supervisorOptions }
 
           {isVacaciones ? (
             <>
+              {saldo && saldo.corresponden > 0 && (
+                <p className="rounded-lg border border-[#04B1AF]/25 bg-[#04B1AF]/[0.06] px-3 py-2 text-sm">
+                  Te quedan <strong>{saldo.disponibles}</strong> de {saldo.corresponden} días del período {saldo.etiqueta}.
+                </p>
+              )}
               <div className="space-y-1">
                 <Label>Período correspondiente</Label>
-                <Input placeholder="2026" value={period} onChange={(e) => setPeriod(e.target.value)} />
+                <Input placeholder="2026-2027" value={period} onChange={(e) => setPeriod(e.target.value)} />
               </div>
               <div className="space-y-1">
-                <Label>Cantidad de días solicitados</Label>
+                <Label>Días laborables solicitados</Label>
                 <Input type="number" min="1" value={daysRequested} onChange={(e) => setDaysRequested(e.target.value)} />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <Label>Desde</Label>
-                  <Input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
+                  <Input type="date" value={dateFrom} onChange={(e) => cambiarFechas(e.target.value, dateTo)} />
                 </div>
                 <div className="space-y-1">
                   <Label>Hasta</Label>
-                  <Input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
+                  <Input type="date" value={dateTo} min={dateFrom || undefined} onChange={(e) => cambiarFechas(dateFrom, e.target.value)} />
                 </div>
               </div>
               <div className="space-y-1">
@@ -211,7 +234,7 @@ export function NewVacationRequestDialog({ triggerClassName, supervisorOptions }
                 <Input type="date" value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
               </div>
               <div className="space-y-1">
-                <Label>Días pendientes</Label>
+                <Label>Días que te quedarán</Label>
                 <Input type="number" min="0" value={daysPending} onChange={(e) => setDaysPending(e.target.value)} />
               </div>
               <div className="space-y-1">

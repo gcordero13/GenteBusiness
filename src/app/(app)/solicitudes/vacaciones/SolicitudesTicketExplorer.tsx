@@ -7,27 +7,21 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
+  ClipboardList,
   Inbox,
   MousePointerClick,
+  Palmtree,
+  Search,
 } from "lucide-react";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { cn } from "@/lib/utils";
-import { getInitials } from "@/lib/contacts";
-import { EstadoPill, STATUS_LABEL, TIPO_LABEL, TipoPill } from "./SolicitudesPills";
-import { SolicitudesTicketDetail } from "./SolicitudesTicketDetail";
 import type { SignatureWithUrl } from "@/app/(app)/(admin)/document-stamps/page";
+import { STATUS_LABEL, TIPO_LABEL } from "./SolicitudesPills";
+import { SolicitudesTicketDetail } from "./SolicitudesTicketDetail";
+import { rangoCorto } from "./PermisosResumen";
 
 const PAGE_SIZE = 10;
-const ALL_VALUE = "__all__";
+const TODOS = "__all__";
 
 function normalizeForSearch(value: string): string {
   return value
@@ -38,6 +32,7 @@ function normalizeForSearch(value: string): string {
 
 export interface SolicitudRequestRow {
   id: string;
+  requester_app_user_id: string;
   first_name: string;
   last_name: string;
   tipo: string;
@@ -66,6 +61,28 @@ export interface SolicitudRequestRow {
   constancia_item_id: string | null;
 }
 
+type Alcance = "mias" | "aprobar" | "equipo";
+
+/** Status chips: "En trámite" groups both approval steps. */
+const ESTADOS: { key: string; label: string; incluye: string[] }[] = [
+  { key: TODOS, label: "Todas", incluye: [] },
+  { key: "tramite", label: "En trámite", incluye: ["pendiente_supervisor", "pendiente_rrhh"] },
+  { key: "aprobado", label: "Aprobadas", incluye: ["aprobado"] },
+  { key: "rechazado", label: "Rechazadas", incluye: ["rechazado"] },
+];
+
+const ESTADO_CORTO: Record<string, { label: string; clase: string }> = {
+  pendiente_supervisor: { label: "Jefe directo", clase: "bg-amber-100 text-amber-900" },
+  pendiente_rrhh: { label: "RRHH", clase: "bg-amber-100 text-amber-900" },
+  aprobado: { label: "Aprobada", clase: "bg-emerald-100 text-emerald-800" },
+  rechazado: { label: "Rechazada", clase: "bg-rose-100 text-rose-800" },
+};
+
+function duracion(r: SolicitudRequestRow): string {
+  if (r.days_requested != null) return r.days_requested === 1 ? "1 día" : `${r.days_requested} días`;
+  return r.date_from === r.date_to ? "1 día" : "";
+}
+
 interface SolicitudesTicketExplorerProps {
   requests: SolicitudRequestRow[];
   attachmentUrlByRequestId: Record<string, string>;
@@ -74,6 +91,11 @@ interface SolicitudesTicketExplorerProps {
   canAuthorize: boolean;
 }
 
+// Permisos list (redesign approved by the user 2026-11-29): your own
+// requests and the ones waiting for your answer are separate tabs - they
+// used to be mixed in one list. Visibility is unchanged: the server only
+// returns the requester's own, their direct reports' and, for Gestión
+// Humana, everyone's.
 export function SolicitudesTicketExplorer({
   requests,
   attachmentUrlByRequestId,
@@ -81,42 +103,54 @@ export function SolicitudesTicketExplorer({
   userId,
   canAuthorize,
 }: SolicitudesTicketExplorerProps) {
-  const [estadoTab, setEstadoTab] = useState(ALL_VALUE);
-  const [tipoFilter, setTipoFilter] = useState(ALL_VALUE);
+  const grupos = useMemo(
+    () => ({
+      mias: requests.filter((r) => r.requester_app_user_id === userId),
+      aprobar: requests.filter(
+        (r) =>
+          (r.status === "pendiente_supervisor" && r.supervisor_app_user_id === userId) ||
+          (r.status === "pendiente_rrhh" && canAuthorize),
+      ),
+      equipo: requests.filter((r) => r.requester_app_user_id !== userId),
+    }),
+    [requests, userId, canAuthorize],
+  );
+
+  const [alcance, setAlcance] = useState<Alcance>(() =>
+    grupos.mias.length === 0 && grupos.aprobar.length > 0 ? "aprobar" : "mias",
+  );
+  const [estado, setEstado] = useState(TODOS);
+  const [tipoFilter, setTipoFilter] = useState(TODOS);
   const [search, setSearch] = useState("");
   const [sortDir, setSortDir] = useState<"desc" | "asc">("desc");
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  // Mobile (<md) shows one pane at a time - the list or the selected
-  // request's detail - instead of stacking both, matching the pattern
-  // already established by the GoServices ticket explorer.
+  // Phones show one pane at a time: the list or the selected request.
   const [mobileView, setMobileView] = useState<"list" | "detail">("list");
 
-  const estadoTabs = useMemo(() => [ALL_VALUE, ...Object.keys(STATUS_LABEL)], []);
+  const base = grupos[alcance];
+  const muestraNombre = alcance !== "mias";
 
-  const estadoCounts = useMemo(() => {
-    const counts: Record<string, number> = { [ALL_VALUE]: requests.length };
-    for (const status of Object.keys(STATUS_LABEL)) {
-      counts[status] = requests.filter((r) => r.status === status).length;
-    }
-    return counts;
-  }, [requests]);
+  const conteoEstados = useMemo(() => {
+    const conteo: Record<string, number> = {};
+    for (const e of ESTADOS) conteo[e.key] = e.key === TODOS ? base.length : base.filter((r) => e.incluye.includes(r.status)).length;
+    return conteo;
+  }, [base]);
 
   const searchTokens = useMemo(() => normalizeForSearch(search.trim()).split(/\s+/).filter(Boolean), [search]);
 
-  const filtered = useMemo(
-    () =>
-      requests.filter((r) => {
-        if (estadoTab !== ALL_VALUE && r.status !== estadoTab) return false;
-        if (tipoFilter !== ALL_VALUE && r.tipo !== tipoFilter) return false;
-        if (searchTokens.length > 0) {
-          const fullName = normalizeForSearch(`${r.first_name} ${r.last_name}`);
-          if (!searchTokens.every((token) => fullName.includes(token))) return false;
-        }
-        return true;
-      }),
-    [requests, estadoTab, tipoFilter, searchTokens],
-  );
+  const filtered = useMemo(() => {
+    const incluye = ESTADOS.find((e) => e.key === estado)?.incluye ?? [];
+    return base.filter((r) => {
+      if (estado !== TODOS && !incluye.includes(r.status)) return false;
+      if (tipoFilter !== TODOS && r.tipo !== tipoFilter) return false;
+      if (searchTokens.length > 0) {
+        const fullName = normalizeForSearch(`${r.first_name} ${r.last_name}`);
+        if (!searchTokens.every((token) => fullName.includes(token))) return false;
+      }
+      return true;
+    });
+  }, [base, estado, tipoFilter, searchTokens]);
 
   const sorted = useMemo(() => {
     const copy = [...filtered];
@@ -133,215 +167,263 @@ export function SolicitudesTicketExplorer({
   const pageEnd = Math.min(safePage * PAGE_SIZE, sorted.length);
   const pageItems = sorted.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
-  // Falls back to the first visible row whenever the previously-selected id
-  // drops out of the filtered/sorted list (tab change, filter change, etc.)
-  // without needing a separate effect to sync it.
   const selectedRequest = useMemo(() => {
     const found = selectedId ? sorted.find((r) => r.id === selectedId) : undefined;
     return found ?? sorted[0] ?? null;
   }, [sorted, selectedId]);
 
-  function changeEstadoTab(tab: string) {
-    setEstadoTab(tab);
+  function cambiarAlcance(nuevo: Alcance) {
+    setAlcance(nuevo);
+    setEstado(TODOS);
+    setSearch("");
     setPage(1);
-  }
-
-  function toggleSort() {
-    setSortDir((d) => (d === "desc" ? "asc" : "desc"));
-    setPage(1);
+    setMobileView("list");
   }
 
   function goToPage(next: number) {
     setPage(Math.min(Math.max(1, next), totalPages));
   }
 
-  if (requests.length === 0) {
-    return <p className="text-sm text-muted-foreground">No hay solicitudes todavía.</p>;
-  }
+  const tabs: { key: Alcance; label: string; n: number; alerta?: boolean }[] = [
+    { key: "mias", label: "Mis solicitudes", n: grupos.mias.length },
+    ...(grupos.aprobar.length > 0 || canAuthorize || grupos.equipo.length > 0
+      ? [{ key: "aprobar" as const, label: "Por aprobar", n: grupos.aprobar.length, alerta: true }]
+      : []),
+    ...(grupos.equipo.length > 0 ? [{ key: "equipo" as const, label: canAuthorize ? "Todas" : "Mi equipo", n: grupos.equipo.length }] : []),
+  ];
 
   return (
-    <div
-      className={cn(
-        "flex w-full min-w-0 flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-md",
-        "transition-shadow duration-300 hover:shadow-lg",
-        // Bounded rather than a flat 75vh: tall enough to feel like a real
-        // workspace, but clamped so it never balloons on very tall screens
-        // nor forces excessive scrolling on short ones.
-        "md:h-[70vh] md:max-h-[44rem] md:min-h-[28rem] md:flex-row",
-      )}
-    >
-      {/* LEFT PANE: estado tabs, filters, list, pagination */}
-      <div
-        className={cn(
-          mobileView === "detail" ? "hidden md:flex" : "flex",
-          "w-full min-w-0 flex-col border-b border-border md:w-[34%] md:min-w-[300px] md:border-r md:border-b-0 md:overflow-hidden",
-        )}
-      >
-        <div className="flex items-center gap-1 overflow-x-auto border-b border-border bg-muted/30 px-2 py-2">
-          {estadoTabs.map((tab) => {
-            const label = tab === ALL_VALUE ? "Todas" : (STATUS_LABEL[tab] ?? tab);
-            const active = estadoTab === tab;
-            return (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => changeEstadoTab(tab)}
-                className={cn(
-                  "inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-all duration-150",
-                  active
-                    ? "bg-[#04B1AF] text-white shadow-sm"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                )}
-              >
-                {label}
+    <section aria-label="Solicitudes" className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div role="tablist" aria-label="Qué ver" className="flex gap-0.5 rounded-xl bg-muted p-1">
+          {tabs.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={alcance === t.key}
+              onClick={() => cambiarAlcance(t.key)}
+              className={cn(
+                "inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-sm transition-colors",
+                alcance === t.key
+                  ? "bg-background font-semibold text-foreground shadow-sm"
+                  : "font-medium text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {t.label}
+              {t.n > 0 && (
                 <span
                   className={cn(
-                    "rounded-full px-1.5 py-0.5 text-[10px] leading-none font-semibold tabular-nums",
-                    active ? "bg-white/25 text-white" : "bg-muted text-muted-foreground",
+                    "min-w-5 rounded-full px-1.5 py-0.5 text-center text-[11px] leading-none font-bold tabular-nums",
+                    t.alerta ? "bg-orange-600 text-white" : "bg-muted-foreground/15 text-foreground/70",
                   )}
                 >
-                  {estadoCounts[tab] ?? 0}
+                  {t.n}
                 </span>
-              </button>
-            );
-          })}
+              )}
+            </button>
+          ))}
         </div>
-
-        <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
-          <Input
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setPage(1);
-            }}
-            placeholder="Buscar por colaborador..."
-            className="h-8 min-w-0 flex-1 text-sm"
-            aria-label="Buscar por colaborador"
-          />
-          <Select
-            value={tipoFilter}
-            onValueChange={(value) => {
-              if (!value) return;
-              setTipoFilter(value);
-              setPage(1);
-            }}
-          >
-            <SelectTrigger className="h-8 w-32 text-xs" aria-label="Filtrar por tipo">
-              <SelectValue>
-                {(value: string) => (value === ALL_VALUE ? "Todos" : (TIPO_LABEL[value] ?? value))}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ALL_VALUE}>Todos los tipos</SelectItem>
-              {Object.entries(TIPO_LABEL).map(([value, label]) => (
-                <SelectItem key={value} value={value}>
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            onClick={toggleSort}
-            title={sortDir === "desc" ? "Más recientes primero" : "Más antiguos primero"}
-          >
-            {sortDir === "desc" ? <ArrowDownNarrowWide className="size-4" /> : <ArrowUpNarrowWide className="size-4" />}
-          </Button>
+        <div className="flex flex-wrap gap-1.5">
+          {ESTADOS.map((e) => (
+            <button
+              key={e.key}
+              type="button"
+              aria-pressed={estado === e.key}
+              onClick={() => {
+                setEstado(e.key);
+                setPage(1);
+              }}
+              className={cn(
+                "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[13px] whitespace-nowrap transition-colors",
+                estado === e.key
+                  ? "border-[#036E6C] bg-[#036E6C] font-semibold text-white"
+                  : "border-border bg-background font-medium text-foreground/85 hover:bg-muted",
+              )}
+            >
+              {e.label}
+              <span className={cn("text-[11px] font-bold tabular-nums", estado === e.key ? "text-white/85" : "text-muted-foreground")}>
+                {conteoEstados[e.key] ?? 0}
+              </span>
+            </button>
+          ))}
         </div>
+      </div>
 
-        <div className="max-h-[32rem] flex-1 overflow-y-auto md:max-h-none">
-          {pageItems.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center">
-              <Inbox className="size-8 text-muted-foreground/40" />
-              <p className="text-sm text-muted-foreground">No hay solicitudes que coincidan con el filtro.</p>
-            </div>
-          ) : (
-            pageItems.map((r) => {
-              const isSelected = selectedRequest?.id === r.id;
-              return (
-                <button
-                  key={r.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedId(r.id);
-                    setMobileView("detail");
+      <div className="flex w-full min-w-0 flex-col gap-3 md:min-h-[28rem] md:flex-row">
+        {/* LIST */}
+        <div
+          className={cn(
+            mobileView === "detail" ? "hidden md:flex" : "flex",
+            "w-full min-w-0 flex-col overflow-hidden rounded-2xl border bg-card shadow-sm md:max-h-[44rem] md:w-[360px] md:shrink-0",
+          )}
+        >
+          <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
+            {muestraNombre && (
+              <label className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg border bg-background px-2 text-muted-foreground">
+                <Search className="size-3.5 shrink-0" />
+                <span className="sr-only">Buscar por colaborador</span>
+                <input
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setPage(1);
                   }}
-                  className={cn(
-                    "flex w-full items-start gap-3 border-b border-l-4 border-border/60 border-l-transparent px-3 py-3 text-left transition-colors",
-                    isSelected
-                      ? "border-l-[#04B1AF] bg-[#04B1AF]/10"
-                      : "hover:border-l-[#04B1AF]/30 hover:bg-muted/60",
-                  )}
+                  placeholder="Buscar por colaborador"
+                  className="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none"
+                />
+              </label>
+            )}
+            <label className="flex items-center">
+              <span className="sr-only">Filtrar por tipo</span>
+              <select
+                value={tipoFilter}
+                onChange={(e) => {
+                  setTipoFilter(e.target.value);
+                  setPage(1);
+                }}
+                className="h-8 rounded-lg border bg-background px-2 text-xs"
+              >
+                <option value={TODOS}>Todos los tipos</option>
+                {Object.entries(TIPO_LABEL).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="ml-auto"
+              onClick={() => {
+                setSortDir((d) => (d === "desc" ? "asc" : "desc"));
+                setPage(1);
+              }}
+              title={sortDir === "desc" ? "Más recientes primero" : "Más antiguas primero"}
+              aria-label={sortDir === "desc" ? "Más recientes primero" : "Más antiguas primero"}
+            >
+              {sortDir === "desc" ? <ArrowDownNarrowWide className="size-4" /> : <ArrowUpNarrowWide className="size-4" />}
+            </Button>
+          </div>
+
+          <div className="max-h-[32rem] flex-1 space-y-1 overflow-y-auto p-2 md:max-h-none">
+            {pageItems.length === 0 ? (
+              <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center">
+                <Inbox className="size-8 text-muted-foreground/40" />
+                <p className="text-sm text-muted-foreground">
+                  {alcance === "aprobar" && base.length === 0 ? "No tienes solicitudes por aprobar." : "No hay solicitudes aquí."}
+                </p>
+              </div>
+            ) : (
+              pageItems.map((r) => {
+                const isSelected = selectedRequest?.id === r.id;
+                const esVacacion = r.tipo === "vacaciones";
+                const Icono = esVacacion ? Palmtree : ClipboardList;
+                const estadoCorto = ESTADO_CORTO[r.status] ?? { label: STATUS_LABEL[r.status] ?? r.status, clase: "bg-muted" };
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedId(r.id);
+                      setMobileView("detail");
+                    }}
+                    className={cn(
+                      "flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors",
+                      isSelected ? "border-[#04B1AF]/50 bg-[#04B1AF]/10" : "border-transparent hover:bg-muted/70",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "flex size-10 shrink-0 items-center justify-center rounded-xl",
+                        esVacacion ? "bg-[#04B1AF]/12 text-[#036E6C]" : "bg-blue-50 text-blue-700",
+                      )}
+                    >
+                      <Icono className="size-[18px]" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      {muestraNombre && (
+                        <span className="block truncate text-sm font-semibold">
+                          {r.first_name} {r.last_name}
+                        </span>
+                      )}
+                      <span className={cn("block truncate", muestraNombre ? "text-[13px] text-foreground/80" : "text-sm font-semibold")}>
+                        {TIPO_LABEL[r.tipo] ?? r.tipo}
+                        {duracion(r) ? ` · ${duracion(r)}` : ""}
+                      </span>
+                      <span className="block truncate text-xs text-muted-foreground">{rangoCorto(r.date_from, r.date_to)}</span>
+                    </span>
+                    <span className={cn("shrink-0 rounded-md px-2 py-0.5 text-xs font-semibold", estadoCorto.clase)}>
+                      {estadoCorto.label}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+
+          {sorted.length > PAGE_SIZE && (
+            <div className="flex items-center justify-between gap-2 border-t px-3 py-1.5 text-xs text-muted-foreground">
+              <span>
+                {pageStart} – {pageEnd} de {sorted.length}
+              </span>
+              <div className="flex items-center gap-1">
+                <Button variant="ghost" size="icon-xs" aria-label="Primera página" disabled={safePage <= 1} onClick={() => goToPage(1)}>
+                  <ChevronsLeft className="size-3.5" />
+                </Button>
+                <Button variant="ghost" size="icon-xs" aria-label="Página anterior" disabled={safePage <= 1} onClick={() => goToPage(safePage - 1)}>
+                  <ChevronLeft className="size-3.5" />
+                </Button>
+                <span className="px-1 tabular-nums">
+                  {safePage} / {totalPages}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="Página siguiente"
+                  disabled={safePage >= totalPages}
+                  onClick={() => goToPage(safePage + 1)}
                 >
-                  <Avatar size="sm" className={cn("mt-0.5 transition-all", isSelected && "ring-2 ring-[#04B1AF]/50")}>
-                    <AvatarFallback className="bg-[#04B1AF]/15 text-[#04B1AF]">
-                      {getInitials(`${r.first_name} ${r.last_name}`)}
-                    </AvatarFallback>
-                  </Avatar>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-semibold">
-                      {r.first_name} {r.last_name}
-                    </p>
-                    <div className="mt-1 flex flex-wrap items-center gap-1">
-                      <TipoPill tipo={r.tipo} />
-                      <EstadoPill status={r.status} />
-                    </div>
-                    <p className="mt-1 truncate text-xs text-neutral-600">
-                      {r.date_from} → {r.date_to}
-                    </p>
-                  </div>
-                </button>
-              );
-            })
+                  <ChevronRight className="size-3.5" />
+                </Button>
+              </div>
+            </div>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
-          <span>
-            {pageStart} - {pageEnd} de {sorted.length}
-          </span>
-          <div className="flex items-center gap-1">
-            <Button variant="ghost" size="icon-xs" disabled={safePage <= 1} onClick={() => goToPage(1)}>
-              <ChevronsLeft className="size-3.5" />
-            </Button>
-            <Button variant="ghost" size="icon-xs" disabled={safePage <= 1} onClick={() => goToPage(safePage - 1)}>
-              <ChevronLeft className="size-3.5" />
-            </Button>
-            <Button variant="ghost" size="icon-xs" disabled={safePage >= totalPages} onClick={() => goToPage(safePage + 1)}>
-              <ChevronRight className="size-3.5" />
-            </Button>
-          </div>
-          <span>Página {safePage}</span>
+        {/* DETAIL */}
+        <div
+          className={cn(
+            mobileView === "list" ? "hidden md:block" : "block",
+            "min-w-0 flex-1 overflow-y-auto rounded-2xl border bg-card p-4 shadow-sm sm:p-5 md:max-h-[44rem]",
+          )}
+        >
+          <button
+            type="button"
+            onClick={() => setMobileView("list")}
+            className="mb-3 flex min-h-10 items-center gap-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground md:hidden"
+          >
+            <ChevronLeft className="size-4" />
+            Volver a la lista
+          </button>
+          {!selectedRequest ? (
+            <div className="flex h-full flex-col items-center justify-center gap-2 py-10 text-center">
+              <MousePointerClick className="size-8 text-muted-foreground/40" />
+              <p className="text-sm text-muted-foreground">Selecciona una solicitud para ver el detalle.</p>
+            </div>
+          ) : (
+            <SolicitudesTicketDetail
+              key={selectedRequest.id}
+              request={selectedRequest}
+              attachmentUrl={attachmentUrlByRequestId[selectedRequest.id]}
+              signatures={signatures}
+              userId={userId}
+              canAuthorize={canAuthorize}
+            />
+          )}
         </div>
       </div>
-
-      {/* RIGHT PANE: selected request detail */}
-      <div className={cn(mobileView === "list" ? "hidden md:block" : "block", "min-w-0 flex-1 overflow-y-auto p-5")}>
-        <button
-          type="button"
-          onClick={() => setMobileView("list")}
-          className="mb-4 flex items-center gap-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground md:hidden"
-        >
-          <ChevronLeft className="size-4" />
-          Volver a la lista
-        </button>
-        {!selectedRequest ? (
-          <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
-            <MousePointerClick className="size-8 text-muted-foreground/40" />
-            <p className="text-sm text-muted-foreground">Selecciona una solicitud para ver el detalle.</p>
-          </div>
-        ) : (
-          <SolicitudesTicketDetail
-            key={selectedRequest.id}
-            request={selectedRequest}
-            attachmentUrl={attachmentUrlByRequestId[selectedRequest.id]}
-            signatures={signatures}
-            userId={userId}
-            canAuthorize={canAuthorize}
-          />
-        )}
-      </div>
-    </div>
+    </section>
   );
 }
