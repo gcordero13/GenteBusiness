@@ -4,7 +4,9 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { uploadSharePointPhoto } from "@/lib/sharepoint";
+import { getBusinessToday } from "@/lib/contacts";
 import { STATUS_LABELS, VEHICLE_SERVICE_TYPE_LABELS, type MaintenanceCategoryKey, type VehicleServiceType } from "./categories";
+import { nextRecordFromCompleted } from "./recurrence";
 
 interface ActionResult {
   error?: string;
@@ -454,7 +456,8 @@ const RECORD_SELECT =
 // status, which avoids needing a cron job just to keep statuses accurate.
 async function markOverdueAsVencido(): Promise<void> {
   const admin = createAdminClient();
-  const today = new Date().toISOString().slice(0, 10);
+  // Dominican calendar day: in UTC, today's jobs turned "vencido" around 8 p. m.
+  const today = getBusinessToday().toISOString().slice(0, 10);
   await admin
     .from("general_maintenance_records")
     .update({ status: "vencido" })
@@ -573,15 +576,6 @@ async function bumpAssetMileage(assetId: string, mileage: number): Promise<void>
   }
 }
 
-function nextOccurrenceDate(fromIso: string, interval: number, unit: "dias" | "semanas" | "meses"): string {
-  const [y, m, d] = fromIso.split("-").map(Number);
-  const date = new Date(Date.UTC(y, m - 1, d));
-  if (unit === "dias") date.setUTCDate(date.getUTCDate() + interval);
-  else if (unit === "semanas") date.setUTCDate(date.getUTCDate() + interval * 7);
-  else date.setUTCMonth(date.getUTCMonth() + interval);
-  return date.toISOString().slice(0, 10);
-}
-
 export async function completeMaintenanceRecord(id: string): Promise<ActionResult> {
   if (!(await callerCanManage())) return { error: "No autorizado" };
   const caller = await callerIdentity();
@@ -590,7 +584,9 @@ export async function completeMaintenanceRecord(id: string): Promise<ActionResul
   const admin = createAdminClient();
   const { data: record } = await admin
     .from("general_maintenance_records")
-    .select("id, series_id, category, department_id, description, scheduled_date, status, asset_id")
+    .select(
+      "id, series_id, category, department_id, description, scheduled_date, scheduled_time, status, asset_id, vehicle_service_type, vendor_id",
+    )
     .eq("id", id)
     .maybeSingle();
   if (!record) return { error: "No encontrado" };
@@ -611,16 +607,7 @@ export async function completeMaintenanceRecord(id: string): Promise<ActionResul
       .eq("id", record.series_id)
       .maybeSingle();
     if (series?.is_active) {
-      const nextDate = nextOccurrenceDate(record.scheduled_date, series.frequency_interval, series.frequency_unit);
-      await admin.from("general_maintenance_records").insert({
-        series_id: series.id,
-        category: record.category,
-        department_id: record.department_id,
-        description: record.description,
-        scheduled_date: nextDate,
-        asset_id: record.asset_id,
-        created_by: caller.id,
-      });
+      await admin.from("general_maintenance_records").insert(nextRecordFromCompleted(record, series, caller.id));
     }
   }
 
