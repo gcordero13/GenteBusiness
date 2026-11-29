@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { listMaintenanceAssets, listAssignableAppUsers } from "../actions";
+import { listMaintenanceAssets, listAssignableAppUsers, listMaintenanceAreas } from "../actions";
 import { AssetFormDialog } from "./AssetFormDialog";
 import { AssetsTable } from "./AssetsTable";
 
@@ -11,9 +11,10 @@ export default async function ServiciosGeneralesAssetsPage() {
     redirect("/");
   }
 
-  const [assets, users, { data: departments }] = await Promise.all([
+  const [assets, users, areas, { data: departments }] = await Promise.all([
     listMaintenanceAssets(),
     listAssignableAppUsers(),
+    listMaintenanceAreas({ activeOnly: true }),
     supabase.from("departments").select("id, name").order("name"),
   ]);
 
@@ -27,11 +28,11 @@ export default async function ServiciosGeneralesAssetsPage() {
               Aires acondicionados, vehículos y demás activos que se les da seguimiento individual.
             </p>
           </div>
-          <AssetFormDialog departments={departments ?? []} users={users} />
+          <AssetFormDialog departments={departments ?? []} areas={areas} users={users} />
         </div>
 
         <div className="rounded-2xl border bg-card p-4 shadow-sm">
-          <AssetsTable assets={assets} departments={departments ?? []} users={users} />
+          <AssetsTable assets={assets} departments={departments ?? []} areas={areas} users={users} />
         </div>
       </div>
     </div>

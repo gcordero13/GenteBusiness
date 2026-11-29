@@ -39,6 +39,7 @@ const EMPTY: MaintenanceAssetInput = {
   currentMileage: null,
   odometerUnit: "km",
   departmentId: "",
+  areaId: "",
   assignedAppUserId: "",
 };
 
@@ -47,10 +48,12 @@ const NONE_VALUE = "__none__";
 export function AssetFormDialog({
   asset,
   departments,
+  areas = [],
   users,
 }: {
   asset?: MaintenanceAssetRow;
   departments: { id: string; name: string }[];
+  areas?: { id: string; name: string }[];
   users: AssignableAppUser[];
 }) {
   const router = useRouter();
@@ -66,6 +69,7 @@ export function AssetFormDialog({
           currentMileage: asset.currentMileage,
           odometerUnit: asset.odometerUnit,
           departmentId: asset.departmentId ?? "",
+          areaId: asset.areaId ?? "",
           assignedAppUserId: asset.assignedAppUserId ?? "",
         }
       : EMPTY,
@@ -200,7 +204,7 @@ export function AssetFormDialog({
           )}
 
           <div className="space-y-1">
-            <label className="block text-xs font-semibold text-muted-foreground">Departamento / Área</label>
+            <label className="block text-xs font-semibold text-muted-foreground">Departamento</label>
             <Select
               value={form.departmentId || NONE_VALUE}
               onValueChange={(v) => setForm({ ...form, departmentId: !v || v === NONE_VALUE ? "" : v })}
@@ -219,6 +223,22 @@ export function AssetFormDialog({
                 ))}
               </SelectContent>
             </Select>
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-xs font-semibold text-muted-foreground">Área</label>
+            <select
+              value={form.areaId}
+              onChange={(e) => {setForm({ ...form, areaId: e.target.value })}}
+              className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm"
+            >
+              <option value="">Sin área</option>
+              {areas.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="space-y-1">

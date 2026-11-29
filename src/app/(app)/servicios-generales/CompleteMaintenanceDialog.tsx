@@ -21,6 +21,7 @@ import {
 } from "./actions";
 import { nextDueAfterService } from "./recurrence";
 import { fechaConAnio } from "./agenda";
+import { comprimirImagen } from "@/lib/comprimirImagen";
 import { mostrarGuardado } from "@/components/Guardado";
 
 const NO_VENDOR = "";
@@ -113,7 +114,7 @@ function Formulario({
         return;
       }
       if (file) {
-        const subida = await attachMaintenanceInvoice(record.id, file);
+        const subida = await attachMaintenanceInvoice(record.id, await comprimirImagen(file));
         if (subida.error) {
           // The maintenance is already completed; only the file failed.
           setError(`Se completó, pero no se pudo subir el archivo: ${subida.error}`);

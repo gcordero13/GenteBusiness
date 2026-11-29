@@ -13,7 +13,9 @@ import {
   updateAssetMileage,
   type MaintenanceAssetRow,
   type MaintenanceRecordRow,
+  type VehicleIncidentRow,
 } from "../actions";
+import { ChoquesVehiculo } from "./ChoquesVehiculo";
 import { fechaConAnio, pendientesVehiculo, pesos } from "../agenda";
 import { mostrarGuardado } from "@/components/Guardado";
 
@@ -23,12 +25,14 @@ import { mostrarGuardado } from "@/components/Guardado";
 export function VehiculosView({
   vehiculos,
   records,
+  incidentes,
   hoyIso,
   canManage,
   seleccionInicial,
 }: {
   vehiculos: MaintenanceAssetRow[];
   records: MaintenanceRecordRow[];
+  incidentes: VehicleIncidentRow[];
   hoyIso: string;
   canManage: boolean;
   seleccionInicial: string | null;
@@ -60,6 +64,7 @@ export function VehiculosView({
       >
         {vehiculos.map((v) => {
           const urgente = pendientesVehiculo(v, records, hoyIso)[0];
+          const choquesAbiertos = incidentes.filter((i) => i.assetId === v.id && i.status !== "reparado").length;
           const activo = actual?.id === v.id;
           return (
             <button
@@ -89,6 +94,11 @@ export function VehiculosView({
               >
                 {urgente ? `${urgente.nombre}: ${urgente.falta.charAt(0).toLowerCase()}${urgente.falta.slice(1)}` : "Al día"}
               </span>
+              {choquesAbiertos > 0 && (
+                <span className="self-start rounded-md bg-red-50 px-1.5 py-0.5 text-xs font-semibold text-red-700">
+                  {choquesAbiertos === 1 ? "1 choque sin reparar" : `${choquesAbiertos} choques sin reparar`}
+                </span>
+              )}
             </button>
           );
         })}
@@ -104,7 +114,14 @@ export function VehiculosView({
             <ChevronLeft className="size-4" />
             Todos los vehículos
           </button>
-          <Ficha key={actual.id} vehiculo={actual} records={records} hoyIso={hoyIso} canManage={canManage} />
+          <Ficha
+            key={actual.id}
+            vehiculo={actual}
+            records={records}
+            incidentes={incidentes.filter((i) => i.assetId === actual.id)}
+            hoyIso={hoyIso}
+            canManage={canManage}
+          />
         </div>
       )}
     </div>
@@ -114,11 +131,13 @@ export function VehiculosView({
 function Ficha({
   vehiculo,
   records,
+  incidentes,
   hoyIso,
   canManage,
 }: {
   vehiculo: MaintenanceAssetRow;
   records: MaintenanceRecordRow[];
+  incidentes: VehicleIncidentRow[];
   hoyIso: string;
   canManage: boolean;
 }) {
@@ -276,6 +295,8 @@ function Ficha({
           </div>
         )}
       </div>
+
+      <ChoquesVehiculo vehiculo={vehiculo} incidentes={incidentes} canManage={canManage} />
 
       <div className="space-y-2">
         <div className="flex flex-wrap items-baseline justify-between gap-2">

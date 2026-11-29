@@ -70,6 +70,7 @@ export function AgendaView({
               : (horaCorta(r.scheduledTime) ?? "Programado");
             const detalle = [
               r.assetName,
+              r.areaName,
               r.departmentName,
               r.nextDueMileage != null ? `toca a los ${formatMileage(r.nextDueMileage, r.odometerUnit)}` : null,
             ]

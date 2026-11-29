@@ -40,6 +40,7 @@ export function ServiciosGeneralesWorkspace({
   hoyIso,
   canManage,
   departments,
+  areas,
   assets,
   vendors,
 }: {
@@ -47,6 +48,7 @@ export function ServiciosGeneralesWorkspace({
   hoyIso: string;
   canManage: boolean;
   departments: { id: string; name: string }[];
+  areas: { id: string; name: string }[];
   assets: MaintenanceAssetRow[];
   vendors: MaintenanceVendorRow[];
 }) {
@@ -55,6 +57,7 @@ export function ServiciosGeneralesWorkspace({
   const [view, setView] = useState<ViewMode>("agenda");
   const [category, setCategory] = useState<string>(ALL_CATEGORY);
   const [busqueda, setBusqueda] = useState("");
+  const [area, setArea] = useState("");
   const [calYear, setCalYear] = useState(year);
   const [calMonth, setCalMonth] = useState(month);
   const [selectedRecord, setSelectedRecord] = useState<MaintenanceRecordRow | null>(null);
@@ -66,17 +69,18 @@ export function ServiciosGeneralesWorkspace({
 
   const buscados = useMemo(() => {
     const palabras = normalizar(busqueda.trim()).split(/\s+/).filter(Boolean);
-    if (palabras.length === 0) return records;
-    return records.filter((r) => {
+    const delArea = area ? records.filter((r) => r.areaId === area) : records;
+    if (palabras.length === 0) return delArea;
+    return delArea.filter((r) => {
       const asset = r.assetId ? assetById.get(r.assetId) : undefined;
       const texto = normalizar(
-        [r.description, r.assetName, asset?.licensePlate, r.departmentName, r.vendorName, CATEGORY_BY_KEY.get(r.category)?.label]
+        [r.description, r.assetName, asset?.licensePlate, r.departmentName, r.areaName, r.vendorName, CATEGORY_BY_KEY.get(r.category)?.label]
           .filter(Boolean)
           .join(" "),
       );
       return palabras.every((p) => texto.includes(p));
     });
-  }, [records, busqueda, assetById]);
+  }, [records, busqueda, area, assetById]);
 
   const filteredRecords = useMemo(
     () => (category === ALL_CATEGORY ? buscados : buscados.filter((r) => r.category === category)),
@@ -172,7 +176,24 @@ export function ServiciosGeneralesWorkspace({
               className="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
             />
           </label>
-          <div role="group" aria-label="Vista" className="flex gap-0.5 rounded-lg bg-muted p-0.5">
+          {areas.length > 0 && (
+            <label className="flex items-center">
+              <span className="sr-only">Área</span>
+              <select
+                value={area}
+                onChange={(e) => setArea(e.target.value)}
+                className="h-9 rounded-lg border border-border bg-background px-2 text-[13px]"
+              >
+                <option value="">Todas las áreas</option>
+                {areas.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <div role="group" aria-label="Vista" className="ml-auto flex gap-0.5 rounded-lg bg-muted p-0.5">
             {VIEW_OPTIONS.map((v) => (
               <button
                 key={v.key}
@@ -326,6 +347,7 @@ export function ServiciosGeneralesWorkspace({
           />
           <CreateMaintenanceDialog
             departments={departments}
+            areas={areas}
             assets={assets}
             vendors={vendors}
             hideTrigger

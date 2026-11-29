@@ -5,17 +5,25 @@ import { useRouter } from "next/navigation";
 import { Camera, ImageOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CATEGORY_BY_KEY, formatMileage } from "../categories";
-import { setMaintenanceAssetStatus, type AssignableAppUser, type MaintenanceAssetRow } from "../actions";
+import {
+  deleteMaintenanceAsset,
+  setMaintenanceAssetStatus,
+  type AssignableAppUser,
+  type MaintenanceAssetRow,
+} from "../actions";
+import { DeleteIconButton } from "@/components/DeleteIconButton";
 import { AssetFormDialog } from "./AssetFormDialog";
 import { AssetPhotoUploadDialog } from "./AssetPhotoUploadDialog";
 
 export function AssetsTable({
   assets,
   departments,
+  areas = [],
   users,
 }: {
   assets: MaintenanceAssetRow[];
   departments: { id: string; name: string }[];
+  areas?: { id: string; name: string }[];
   users: AssignableAppUser[];
 }) {
   const router = useRouter();
@@ -43,7 +51,7 @@ export function AssetsTable({
             <th className="pb-2 pr-3 font-medium">Categoría</th>
             <th className="pb-2 pr-3 font-medium">Marca / Especificación</th>
             <th className="pb-2 pr-3 font-medium">Placa / Km</th>
-            <th className="pb-2 pr-3 font-medium">Departamento</th>
+            <th className="pb-2 pr-3 font-medium">Departamento / Área</th>
             <th className="pb-2 pr-3 font-medium">Responsable</th>
             <th className="pb-2 font-medium" />
           </tr>
@@ -89,7 +97,10 @@ export function AssetsTable({
                         .join(" · ") || "—"
                     : "—"}
                 </td>
-                <td className="py-2 pr-3 text-muted-foreground">{a.departmentName ?? "—"}</td>
+                <td className="py-2 pr-3 text-muted-foreground">
+                  {a.departmentName ?? "—"}
+                  {a.areaName && <span className="block text-xs">{a.areaName}</span>}
+                </td>
                 <td className="py-2 pr-3 text-muted-foreground">{a.assignedUserName ?? "—"}</td>
                 <td className="py-2">
                   <div className="flex justify-end gap-1.5">
@@ -97,7 +108,7 @@ export function AssetsTable({
                       <Camera className="size-3.5" />
                       Foto
                     </Button>
-                    <AssetFormDialog asset={a} departments={departments} users={users} />
+                    <AssetFormDialog asset={a} departments={departments} areas={areas} users={users} />
                     <Button
                       size="sm"
                       variant="outline"
@@ -107,6 +118,10 @@ export function AssetsTable({
                     >
                       {a.status === "activo" ? "Desactivar" : "Activar"}
                     </Button>
+                    <DeleteIconButton
+                      confirmMessage={`¿Borrar "${a.name}"? Desaparece de la lista, sus planes se detienen y lo que tenía programado se cancela. Su historial se conserva.`}
+                      action={() => deleteMaintenanceAsset(a.id)}
+                    />
                   </div>
                 </td>
               </tr>

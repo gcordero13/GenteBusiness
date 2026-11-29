@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ChevronLeft } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { getBusinessToday } from "@/lib/contacts";
-import { listAllMaintenanceRecords, listMaintenanceAssets } from "../actions";
+import { listAllMaintenanceRecords, listMaintenanceAssets, listVehicleIncidents } from "../actions";
 import { VehiculosView } from "./VehiculosView";
 
 export default async function VehiculosPage({ searchParams }: { searchParams: Promise<{ v?: string }> }) {
@@ -13,10 +13,11 @@ export default async function VehiculosPage({ searchParams }: { searchParams: Pr
   const canView = Boolean(flagsRows?.[0]?.can_view);
   if (!canView && !canManage) redirect("/");
 
-  const [{ v }, assets, records] = await Promise.all([
+  const [{ v }, assets, records, incidentes] = await Promise.all([
     searchParams,
     listMaintenanceAssets({ activeOnly: true }),
     listAllMaintenanceRecords(),
+    listVehicleIncidents(),
   ]);
   const vehiculos = assets.filter((a) => a.category === "vehiculos");
   const hoyIso = getBusinessToday().toISOString().slice(0, 10);
@@ -37,6 +38,7 @@ export default async function VehiculosPage({ searchParams }: { searchParams: Pr
         <VehiculosView
           vehiculos={vehiculos}
           records={records.filter((r) => r.category === "vehiculos")}
+          incidentes={incidentes}
           hoyIso={hoyIso}
           canManage={canManage}
           seleccionInicial={v ?? null}

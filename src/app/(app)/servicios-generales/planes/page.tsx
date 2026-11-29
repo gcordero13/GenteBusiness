@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { listMaintenancePlans, listMaintenanceAssets, listMaintenanceVendors } from "../actions";
+import { listMaintenancePlans, listMaintenanceAssets, listMaintenanceVendors, listMaintenanceAreas } from "../actions";
 import { CreateMaintenanceDialog } from "../CreateMaintenanceDialog";
 import { PlansTable } from "./PlansTable";
 
@@ -11,10 +11,11 @@ export default async function ServiciosGeneralesPlansPage() {
     redirect("/");
   }
 
-  const [plans, assets, vendors, { data: departments }] = await Promise.all([
+  const [plans, assets, vendors, areas, { data: departments }] = await Promise.all([
     listMaintenancePlans(),
     listMaintenanceAssets({ activeOnly: true }),
     listMaintenanceVendors({ activeOnly: true }),
+    listMaintenanceAreas({ activeOnly: true }),
     supabase.from("departments").select("id, name").order("name"),
   ]);
 
@@ -29,7 +30,7 @@ export default async function ServiciosGeneralesPlansPage() {
               automáticamente al completarse.
             </p>
           </div>
-          <CreateMaintenanceDialog departments={departments ?? []} assets={assets} vendors={vendors} forcePlan />
+          <CreateMaintenanceDialog departments={departments ?? []} areas={areas} assets={assets} vendors={vendors} forcePlan />
         </div>
 
         <div className="rounded-2xl border bg-card p-4 shadow-sm">

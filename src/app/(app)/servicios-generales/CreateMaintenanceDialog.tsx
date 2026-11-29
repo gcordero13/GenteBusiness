@@ -39,6 +39,7 @@ const NO_VENDOR_VALUE = "__none__";
 
 export function CreateMaintenanceDialog({
   departments,
+  areas = [],
   assets,
   vendors,
   forcePlan = false,
@@ -48,6 +49,8 @@ export function CreateMaintenanceDialog({
   hideTrigger = false,
 }: {
   departments: { id: string; name: string }[];
+  /** Places to split maintenance by (Piso 2, Almacén...), managed in Áreas. */
+  areas?: { id: string; name: string }[];
   assets: MaintenanceAssetRow[];
   vendors: MaintenanceVendorRow[];
   // "Planes de mantenimiento" reuses this same form, just always recurring
@@ -68,6 +71,7 @@ export function CreateMaintenanceDialog({
   const setOpen = controlledOnOpenChange ?? setInternalOpen;
   const [category, setCategory] = useState<MaintenanceCategoryKey>(MAINTENANCE_CATEGORIES[0].key);
   const [departmentId, setDepartmentId] = useState(departments[0]?.id ?? "");
+  const [areaId, setAreaId] = useState("");
   const [assetId, setAssetId] = useState<string>(NO_ASSET_VALUE);
   // Only used in forcePlan mode - lets one submission create an
   // independent plan per selected asset (same category/frequency/
@@ -113,6 +117,7 @@ export function CreateMaintenanceDialog({
   function reset() {
     setCategory(MAINTENANCE_CATEGORIES[0].key);
     setDepartmentId(departments[0]?.id ?? "");
+    setAreaId("");
     setAssetId(NO_ASSET_VALUE);
     setSelectedAssetIds([]);
     setDescription("");
@@ -137,6 +142,7 @@ export function CreateMaintenanceDialog({
     setAssetId(id);
     const asset = assetsForCategory.find((a) => a.id === id);
     if (asset?.departmentId) setDepartmentId(asset.departmentId);
+    if (asset?.areaId) setAreaId(asset.areaId);
   }
 
   function submit() {
@@ -154,6 +160,7 @@ export function CreateMaintenanceDialog({
         const result = await createMaintenanceRecord({
           category,
           departmentId,
+          areaId: areaId || undefined,
           description,
           scheduledDate,
           scheduledTime: scheduledTime || undefined,
@@ -277,7 +284,7 @@ export function CreateMaintenanceDialog({
           )}
 
           <div className="space-y-1">
-            <label className="block text-xs font-semibold text-muted-foreground">Departamento / Área</label>
+            <label className="block text-xs font-semibold text-muted-foreground">Departamento</label>
             <Select value={departmentId} onValueChange={(v) => v && setDepartmentId(v)}>
               <SelectTrigger className="w-full">
                 <SelectValue>{() => departments.find((d) => d.id === departmentId)?.name ?? "Selecciona"}</SelectValue>
@@ -290,6 +297,22 @@ export function CreateMaintenanceDialog({
                 ))}
               </SelectContent>
             </Select>
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-xs font-semibold text-muted-foreground">Área</label>
+            <select
+              value={areaId}
+              onChange={(e) => {setAreaId(e.target.value)}}
+              className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm"
+            >
+              <option value="">Sin área</option>
+              {areas.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="grid grid-cols-2 gap-3">

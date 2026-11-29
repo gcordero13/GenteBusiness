@@ -50,6 +50,8 @@ export interface MaintenanceAssetRow {
   odometerUnit: OdometerUnit;
   departmentId: string | null;
   departmentName: string | null;
+  areaId: string | null;
+  areaName: string | null;
   assignedAppUserId: string | null;
   assignedUserName: string | null;
   photoDriveId: string | null;
@@ -69,6 +71,8 @@ function toAssetRow(
     odometer_unit: string | null;
     department_id: string | null;
     departments: { name: string } | { name: string }[] | null;
+    area_id: string | null;
+    general_maintenance_areas: { name: string } | { name: string }[] | null;
     assigned_app_user_id: string | null;
     photo_drive_id: string | null;
     photo_item_id: string | null;
@@ -88,6 +92,9 @@ function toAssetRow(
     odometerUnit: r.odometer_unit === "mi" ? "mi" : "km",
     departmentId: r.department_id,
     departmentName: dept?.name ?? null,
+    areaId: r.area_id,
+    areaName:
+      (Array.isArray(r.general_maintenance_areas) ? r.general_maintenance_areas[0] : r.general_maintenance_areas)?.name ?? null,
     assignedAppUserId: r.assigned_app_user_id,
     assignedUserName: r.assigned_app_user_id ? (emailByUserId.get(r.assigned_app_user_id) ?? null) : null,
     photoDriveId: r.photo_drive_id,
@@ -97,7 +104,7 @@ function toAssetRow(
 }
 
 const ASSET_SELECT =
-  "id, category, name, brand, spec, license_plate, current_mileage, odometer_unit, department_id, departments(name), assigned_app_user_id, photo_drive_id, photo_item_id, status";
+  "id, category, name, brand, spec, license_plate, current_mileage, odometer_unit, department_id, departments(name), area_id, general_maintenance_areas(name), assigned_app_user_id, photo_drive_id, photo_item_id, status";
 
 // general_maintenance_assets has two FKs into app_users (assigned_app_user_id
 // and created_by), which makes an embedded `app_users!assigned_app_user_id(email)`
@@ -141,7 +148,8 @@ export async function listAssignableAppUsers(): Promise<AssignableAppUser[]> {
 
 export async function listMaintenanceAssets(options: { activeOnly?: boolean } = {}): Promise<MaintenanceAssetRow[]> {
   const supabase = await createClient();
-  let query = supabase.from("general_maintenance_assets").select(ASSET_SELECT).order("name");
+  // Deleted assets (deleted_at) are hidden everywhere; their history stays.
+  let query = supabase.from("general_maintenance_assets").select(ASSET_SELECT).is("deleted_at", null).order("name");
   if (options.activeOnly) query = query.eq("status", "activo");
   const { data } = await query;
   const rows = data ?? [];
@@ -158,6 +166,7 @@ export interface MaintenanceAssetInput {
   currentMileage: number | null;
   odometerUnit: OdometerUnit;
   departmentId: string;
+  areaId: string;
   assignedAppUserId: string;
 }
 
@@ -177,6 +186,7 @@ export async function createMaintenanceAsset(input: MaintenanceAssetInput): Prom
     current_mileage: input.currentMileage,
     odometer_unit: input.odometerUnit === "mi" ? "mi" : "km",
     department_id: input.departmentId || null,
+    area_id: input.areaId || null,
     assigned_app_user_id: input.assignedAppUserId || null,
     created_by: caller.id,
   });
@@ -202,6 +212,7 @@ export async function updateMaintenanceAsset(id: string, input: MaintenanceAsset
       current_mileage: input.currentMileage,
       odometer_unit: input.odometerUnit === "mi" ? "mi" : "km",
       department_id: input.departmentId || null,
+      area_id: input.areaId || null,
       assigned_app_user_id: input.assignedAppUserId || null,
     })
     .eq("id", id);
@@ -400,6 +411,8 @@ export interface MaintenanceRecordRow {
   category: MaintenanceCategoryKey;
   departmentId: string | null;
   departmentName: string | null;
+  areaId: string | null;
+  areaName: string | null;
   description: string;
   scheduledDate: string;
   scheduledTime: string | null;
@@ -441,6 +454,8 @@ function toRecordRow(r: {
   status: string;
   asset_id: string | null;
   general_maintenance_assets: Embedded<{ name: string; odometer_unit: string | null }>;
+  area_id: string | null;
+  general_maintenance_areas: Embedded<{ name: string }>;
   general_maintenance_series: Embedded<{
     frequency_interval: number;
     frequency_unit: string;
@@ -470,6 +485,8 @@ function toRecordRow(r: {
     category: r.category as MaintenanceCategoryKey,
     departmentId: r.department_id,
     departmentName: dept?.name ?? null,
+    areaId: r.area_id,
+    areaName: first(r.general_maintenance_areas)?.name ?? null,
     description: r.description,
     scheduledDate: r.scheduled_date,
     scheduledTime: r.scheduled_time,
@@ -501,7 +518,7 @@ function toRecordRow(r: {
 }
 
 const RECORD_SELECT =
-  "id, series_id, category, department_id, departments(name), description, scheduled_date, scheduled_time, status, asset_id, general_maintenance_assets(name, odometer_unit), general_maintenance_series(frequency_interval, frequency_unit, every_mileage, is_active), vehicle_service_type, mileage_at_service, next_due_mileage, next_due_date, cost, vendor_id, general_maintenance_vendors(name), service_date, completion_notes, invoice_drive_id, invoice_item_id, invoice_file_name";
+  "id, series_id, category, department_id, departments(name), description, scheduled_date, scheduled_time, status, asset_id, general_maintenance_assets(name, odometer_unit), area_id, general_maintenance_areas(name), general_maintenance_series(frequency_interval, frequency_unit, every_mileage, is_active), vehicle_service_type, mileage_at_service, next_due_mileage, next_due_date, cost, vendor_id, general_maintenance_vendors(name), service_date, completion_notes, invoice_drive_id, invoice_item_id, invoice_file_name";
 
 // Flips any overdue 'programado' record to 'vencido' before reading, lazily
 // - same precedent as the existing IT maintenance module's 'expirado'
@@ -547,6 +564,7 @@ export async function listMaintenanceRecordsForAsset(assetId: string): Promise<M
 export interface CreateMaintenanceInput {
   category: MaintenanceCategoryKey;
   departmentId: string;
+  areaId?: string;
   description: string;
   scheduledDate: string;
   scheduledTime?: string;
@@ -585,6 +603,7 @@ export async function createMaintenanceRecord(input: CreateMaintenanceInput): Pr
         vehicle_service_type: input.vehicleServiceType ?? null,
         vendor_id: input.vendorId || null,
         asset_id: input.assetId || null,
+        area_id: input.areaId || null,
         created_by: caller.id,
       })
       .select("id")
@@ -602,6 +621,7 @@ export async function createMaintenanceRecord(input: CreateMaintenanceInput): Pr
     scheduled_time: input.scheduledTime || null,
     created_by: caller.id,
     asset_id: input.assetId || null,
+    area_id: input.areaId || null,
     vehicle_service_type: input.vehicleServiceType ?? null,
     mileage_at_service: input.mileageAtService ?? null,
     next_due_mileage: input.nextDueMileage ?? null,
@@ -663,7 +683,7 @@ export async function completeMaintenanceRecord(id: string, input: CompleteMaint
   const { data: record } = await admin
     .from("general_maintenance_records")
     .select(
-      "id, series_id, category, department_id, description, scheduled_date, scheduled_time, status, asset_id, vehicle_service_type, vendor_id",
+      "id, series_id, category, department_id, area_id, description, scheduled_date, scheduled_time, status, asset_id, vehicle_service_type, vendor_id",
     )
     .eq("id", id)
     .maybeSingle();
@@ -827,6 +847,243 @@ export async function cancelMaintenanceSeries(seriesId: string): Promise<ActionR
 
   revalidatePath("/servicios-generales");
   revalidatePath("/servicios-generales/planes");
+  return {};
+}
+
+// ---- Deleting an asset ------------------------------------------------------
+
+// Hides the asset everywhere (deleted_at) instead of erasing the row, so its
+// past maintenance and crash reports still say what they were about. Its
+// plans stop, and what was still scheduled for it is cancelled.
+export async function deleteMaintenanceAsset(id: string): Promise<ActionResult> {
+  if (!(await callerCanManage())) return { error: "No autorizado" };
+
+  const admin = createAdminClient();
+  const { error } = await admin
+    .from("general_maintenance_assets")
+    .update({ deleted_at: new Date().toISOString(), status: "inactivo" })
+    .eq("id", id);
+  if (error) return { error: error.message };
+
+  await admin.from("general_maintenance_series").update({ is_active: false }).eq("asset_id", id);
+  await admin
+    .from("general_maintenance_records")
+    .update({ status: "cancelado" })
+    .eq("asset_id", id)
+    .in("status", ["programado", "vencido"]);
+
+  revalidatePath("/servicios-generales");
+  revalidatePath("/servicios-generales/activos");
+  revalidatePath("/servicios-generales/vehiculos");
+  revalidatePath("/servicios-generales/planes");
+  return {};
+}
+
+// ---- Áreas --------------------------------------------------------------------
+
+export interface MaintenanceAreaRow {
+  id: string;
+  name: string;
+  status: "activo" | "inactivo";
+}
+
+// Places the team defines itself (Piso 2, Almacén, Recepción...) to split
+// maintenance by - asked by the user 2026-11-29. The HR departments can't be
+// added to from here, so they couldn't do this job.
+export async function listMaintenanceAreas(options: { activeOnly?: boolean } = {}): Promise<MaintenanceAreaRow[]> {
+  const supabase = await createClient();
+  let query = supabase.from("general_maintenance_areas").select("id, name, status").order("name");
+  if (options.activeOnly) query = query.eq("status", "activo");
+  const { data } = await query;
+  return (data ?? []).map((a) => ({ id: a.id, name: a.name, status: a.status === "inactivo" ? "inactivo" : "activo" }));
+}
+
+function areaError(message: string): string {
+  return /duplicate|unique/i.test(message) ? "Ya existe un área con ese nombre" : message;
+}
+
+export async function createMaintenanceArea(name: string): Promise<ActionResult> {
+  if (!(await callerCanManage())) return { error: "No autorizado" };
+  const caller = await callerIdentity();
+  if (!caller) return { error: "No autorizado" };
+  if (!name.trim()) return { error: "El nombre es obligatorio" };
+
+  const admin = createAdminClient();
+  const { error } = await admin.from("general_maintenance_areas").insert({ name: name.trim(), created_by: caller.id });
+  if (error) return { error: areaError(error.message) };
+
+  revalidatePath("/servicios-generales/areas");
+  revalidatePath("/servicios-generales");
+  return {};
+}
+
+export async function updateMaintenanceArea(id: string, name: string): Promise<ActionResult> {
+  if (!(await callerCanManage())) return { error: "No autorizado" };
+  if (!name.trim()) return { error: "El nombre es obligatorio" };
+
+  const admin = createAdminClient();
+  const { error } = await admin.from("general_maintenance_areas").update({ name: name.trim() }).eq("id", id);
+  if (error) return { error: areaError(error.message) };
+
+  revalidatePath("/servicios-generales/areas");
+  revalidatePath("/servicios-generales");
+  return {};
+}
+
+export async function setMaintenanceAreaStatus(id: string, status: "activo" | "inactivo"): Promise<ActionResult> {
+  if (!(await callerCanManage())) return { error: "No autorizado" };
+
+  const admin = createAdminClient();
+  const { error } = await admin.from("general_maintenance_areas").update({ status }).eq("id", id);
+  if (error) return { error: error.message };
+
+  revalidatePath("/servicios-generales/areas");
+  revalidatePath("/servicios-generales");
+  return {};
+}
+
+// ---- Choques / incidentes de vehículos ----------------------------------------
+
+export type IncidentStatus = "reportado" | "en_reparacion" | "reparado";
+
+export interface VehicleIncidentRow {
+  id: string;
+  assetId: string;
+  incidentDate: string;
+  location: string | null;
+  driverName: string | null;
+  description: string;
+  repairCost: number | null;
+  status: IncidentStatus;
+  photos: { id: string; driveId: string; itemId: string; fileName: string | null }[];
+}
+
+export async function listVehicleIncidents(): Promise<VehicleIncidentRow[]> {
+  const supabase = await createClient();
+  const { data } = await supabase
+    .from("general_maintenance_incidents")
+    .select(
+      "id, asset_id, incident_date, location, driver_name, description, repair_cost, status, general_maintenance_incident_photos(id, drive_id, item_id, file_name, created_at)",
+    )
+    .order("incident_date", { ascending: false });
+
+  return (data ?? []).map((i) => ({
+    id: i.id,
+    assetId: i.asset_id,
+    incidentDate: i.incident_date,
+    location: i.location,
+    driverName: i.driver_name,
+    description: i.description,
+    repairCost: i.repair_cost,
+    status: i.status as IncidentStatus,
+    photos: (
+      (i.general_maintenance_incident_photos ?? []) as {
+        id: string;
+        drive_id: string;
+        item_id: string;
+        file_name: string | null;
+        created_at: string;
+      }[]
+    )
+      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+      .map((f) => ({ id: f.id, driveId: f.drive_id, itemId: f.item_id, fileName: f.file_name })),
+  }));
+}
+
+export interface VehicleIncidentInput {
+  assetId: string;
+  incidentDate: string;
+  location: string;
+  driverName: string;
+  description: string;
+  repairCost: number | null;
+}
+
+// A crash or other damage to a vehicle - asked by the user 2026-11-29. The
+// photos go up one by one afterwards (addIncidentPhoto), each to SharePoint.
+export async function createVehicleIncident(input: VehicleIncidentInput): Promise<ActionResult & { id?: string }> {
+  if (!(await callerCanManage())) return { error: "No autorizado" };
+  const caller = await callerIdentity();
+  if (!caller) return { error: "No autorizado" };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.incidentDate ?? "")) return { error: "Indica la fecha del choque" };
+  if (!input.description.trim()) return { error: "Describe qué pasó" };
+  if (input.repairCost != null && (Number.isNaN(input.repairCost) || input.repairCost < 0)) {
+    return { error: "El costo no es válido" };
+  }
+
+  const admin = createAdminClient();
+  const { data: asset } = await admin
+    .from("general_maintenance_assets")
+    .select("id")
+    .eq("id", input.assetId)
+    .eq("category", "vehiculos")
+    .is("deleted_at", null)
+    .maybeSingle();
+  if (!asset) return { error: "Vehículo no encontrado" };
+
+  const { data, error } = await admin
+    .from("general_maintenance_incidents")
+    .insert({
+      asset_id: input.assetId,
+      incident_date: input.incidentDate,
+      location: input.location.trim() || null,
+      driver_name: input.driverName.trim() || null,
+      description: input.description.trim(),
+      repair_cost: input.repairCost,
+      reported_by: caller.id,
+    })
+    .select("id")
+    .single();
+  if (error || !data) return { error: error?.message ?? "No se pudo guardar el reporte" };
+
+  revalidatePath("/servicios-generales/vehiculos");
+  return { id: data.id };
+}
+
+export async function addIncidentPhoto(incidentId: string, photo: File): Promise<ActionResult> {
+  if (!(await callerCanManage())) return { error: "No autorizado" };
+  if (!photo || photo.size === 0) return { error: "Selecciona una foto" };
+
+  const uploadResult = await uploadSharePointPhoto(photo);
+  if (uploadResult.error || !uploadResult.driveId || !uploadResult.itemId) {
+    return { error: uploadResult.error ?? "No se pudo subir la foto" };
+  }
+
+  const admin = createAdminClient();
+  const { error } = await admin.from("general_maintenance_incident_photos").insert({
+    incident_id: incidentId,
+    drive_id: uploadResult.driveId,
+    item_id: uploadResult.itemId,
+    file_name: photo.name,
+  });
+  if (error) return { error: error.message };
+
+  revalidatePath("/servicios-generales/vehiculos");
+  return {};
+}
+
+export async function updateVehicleIncident(
+  id: string,
+  changes: { status?: IncidentStatus; repairCost?: number | null },
+): Promise<ActionResult> {
+  if (!(await callerCanManage())) return { error: "No autorizado" };
+  if (changes.status && !["reportado", "en_reparacion", "reparado"].includes(changes.status)) {
+    return { error: "Estado no válido" };
+  }
+  if (changes.repairCost != null && (Number.isNaN(changes.repairCost) || changes.repairCost < 0)) {
+    return { error: "El costo no es válido" };
+  }
+
+  const update: Record<string, unknown> = {};
+  if (changes.status) update.status = changes.status;
+  if (changes.repairCost !== undefined) update.repair_cost = changes.repairCost;
+  if (Object.keys(update).length === 0) return {};
+
+  const admin = createAdminClient();
+  const { error } = await admin.from("general_maintenance_incidents").update(update).eq("id", id);
+  if (error) return { error: error.message };
+
+  revalidatePath("/servicios-generales/vehiculos");
   return {};
 }
 

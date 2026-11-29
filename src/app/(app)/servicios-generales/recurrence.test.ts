@@ -24,6 +24,7 @@ describe("nextRecordFromCompleted", () => {
   const record = {
     category: "vehiculos",
     department_id: "dep",
+    area_id: "almacen",
     description: "Cambio de aceite de la Hilux",
     scheduled_date: "2026-11-15",
     scheduled_time: "09:00",
@@ -44,6 +45,7 @@ describe("nextRecordFromCompleted", () => {
       series_id: "serie",
       category: "vehiculos",
       department_id: "dep",
+      area_id: "almacen",
       description: "Cambio de aceite de la Hilux",
       scheduled_date: "2027-05-29",
       scheduled_time: "09:00",

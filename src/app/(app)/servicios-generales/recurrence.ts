@@ -39,6 +39,7 @@ export function nextDueAfterService(
 export interface CompletedRecord {
   category: string;
   department_id: string | null;
+  area_id?: string | null;
   description: string;
   scheduled_date: string;
   scheduled_time: string | null;
@@ -66,6 +67,7 @@ export function nextRecordFromCompleted(
     series_id: series.id,
     category: record.category,
     department_id: record.department_id,
+    area_id: record.area_id ?? null,
     description: record.description,
     scheduled_date: nextDueDate,
     scheduled_time: record.scheduled_time,

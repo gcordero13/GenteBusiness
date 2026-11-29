@@ -1,9 +1,9 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
-import { Car, Repeat, Truck, Wrench } from "lucide-react";
+import { Car, MapPin, Repeat, Truck, Wrench } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { getBusinessToday } from "@/lib/contacts";
-import { listAllMaintenanceRecords, listMaintenanceAssets, listMaintenanceVendors } from "./actions";
+import { listAllMaintenanceRecords, listMaintenanceAreas, listMaintenanceAssets, listMaintenanceVendors } from "./actions";
 import { CreateMaintenanceDialog } from "./CreateMaintenanceDialog";
 import { ExportReportButton } from "./ExportButton";
 import { ServiciosGeneralesWorkspace } from "./ServiciosGeneralesWorkspace";
@@ -21,9 +21,10 @@ export default async function ServiciosGeneralesPage() {
     redirect("/");
   }
 
-  const [records, assets, vendors, { data: departments }] = await Promise.all([
+  const [records, assets, areas, vendors, { data: departments }] = await Promise.all([
     listAllMaintenanceRecords(),
     listMaintenanceAssets({ activeOnly: true }),
+    listMaintenanceAreas({ activeOnly: true }),
     canManage ? listMaintenanceVendors({ activeOnly: true }) : Promise.resolve([]),
     supabase.from("departments").select("id, name").order("name"),
   ]);
@@ -51,6 +52,10 @@ export default async function ServiciosGeneralesPage() {
                   <Wrench className="size-4" />
                   Activos
                 </Button>
+                <Button variant="outline" className="gap-2" render={<Link href="/servicios-generales/areas" />}>
+                  <MapPin className="size-4" />
+                  Áreas
+                </Button>
                 <Button variant="outline" className="gap-2" render={<Link href="/servicios-generales/proveedores" />}>
                   <Truck className="size-4" />
                   Proveedores
@@ -60,7 +65,7 @@ export default async function ServiciosGeneralesPage() {
                   Planes
                 </Button>
                 <ExportReportButton />
-                <CreateMaintenanceDialog departments={departments ?? []} assets={assets} vendors={vendors} />
+                <CreateMaintenanceDialog departments={departments ?? []} areas={areas} assets={assets} vendors={vendors} />
               </>
             )}
           </div>
@@ -104,6 +109,7 @@ export default async function ServiciosGeneralesPage() {
           hoyIso={hoyIso}
           canManage={canManage}
           departments={departments ?? []}
+          areas={areas}
           assets={assets}
           vendors={vendors}
         />

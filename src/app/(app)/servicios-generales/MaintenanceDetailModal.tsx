@@ -73,6 +73,12 @@ export function MaintenanceDetailModal({
               <span className="text-muted-foreground">Departamento</span>
               <span className="font-medium text-foreground">{record.departmentName ?? "—"}</span>
             </div>
+            {record.areaName && (
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Área</span>
+                <span className="font-medium text-foreground">{record.areaName}</span>
+              </div>
+            )}
             {record.assetName && (
               <div className="flex justify-between">
                 <span className="text-muted-foreground">Activo</span>
