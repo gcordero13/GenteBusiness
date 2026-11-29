@@ -18,16 +18,16 @@ export function GoservicesViewSwitcher({
   onChange: (value: ViewMode) => void;
 }) {
   return (
-    <div className="flex w-fit items-center gap-1 rounded-full border border-border bg-muted/40 p-1">
+    <div className="flex w-fit items-center gap-0.5 rounded-lg bg-muted p-0.5">
       {OPTIONS.map(({ key, label, icon: Icon }) => (
         <button
           key={key}
           type="button"
           onClick={() => onChange(key)}
           className={cn(
-            "inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors",
+            "inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold transition-colors",
             value === key
-              ? "bg-[#04B1AF] text-white shadow-sm"
+              ? "bg-[#036E6C] text-white shadow-sm"
               : "text-muted-foreground hover:bg-muted hover:text-foreground",
           )}
         >

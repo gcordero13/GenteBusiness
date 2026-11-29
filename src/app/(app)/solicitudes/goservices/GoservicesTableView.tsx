@@ -3,13 +3,6 @@
 import { useMemo, useState } from "react";
 import { ArrowDownNarrowWide, ArrowUpNarrowWide, ChevronsUpDown } from "lucide-react";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
   Table,
   TableBody,
   TableCell,
@@ -21,8 +14,6 @@ import { cn } from "@/lib/utils";
 import { STATUS_LABELS } from "@/lib/goservicesStatus";
 import { GoservicesStatusBadge } from "./GoservicesStatusBadge";
 import type { GoservicesRequestRow } from "./actions";
-
-const ALL_STATUSES = "todas";
 
 const REQUEST_TYPE_LABELS: Record<GoservicesRequestRow["requestType"], string> = {
   mantenimiento: "Mantenimiento",
@@ -48,7 +39,6 @@ export function GoservicesTableView({
   requests: GoservicesRequestRow[];
   onSelect: (id: string) => void;
 }) {
-  const [statusFilter, setStatusFilter] = useState<string>(ALL_STATUSES);
   const [sortColumn, setSortColumn] = useState<SortColumn>("createdAtIso");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
 
@@ -62,9 +52,8 @@ export function GoservicesTableView({
   }
 
   const rows = useMemo(() => {
-    const filtered =
-      statusFilter === ALL_STATUSES ? requests : requests.filter((r) => r.status === statusFilter);
-    const copy = [...filtered];
+    // Status, type and search come already filtered by the explorer's chips.
+    const copy = [...requests];
     copy.sort((a, b) => {
       let diff: number;
       switch (sortColumn) {
@@ -85,24 +74,11 @@ export function GoservicesTableView({
       return sortDir === "asc" ? diff : -diff;
     });
     return copy;
-  }, [requests, statusFilter, sortColumn, sortDir]);
+  }, [requests, sortColumn, sortDir]);
 
   return (
     <div className="flex w-full min-w-0 flex-col gap-3 rounded-2xl border border-border bg-card p-3 shadow-md">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-        <Select value={statusFilter} onValueChange={(v) => v && setStatusFilter(v)}>
-          <SelectTrigger className="w-48">
-            <SelectValue>{(v: string) => (v === ALL_STATUSES ? "Todas" : (STATUS_LABELS[v] ?? v))}</SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ALL_STATUSES}>Todas</SelectItem>
-            {Object.keys(STATUS_LABELS).map((status) => (
-              <SelectItem key={status} value={status}>
-                {STATUS_LABELS[status]}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+      <div className="flex items-center justify-end px-1">
         <span className="text-xs font-medium text-muted-foreground">
           {rows.length} solicitud{rows.length === 1 ? "" : "es"}
         </span>
@@ -157,7 +133,7 @@ export function GoservicesTableView({
                   </TableCell>
                   <TableCell className="text-muted-foreground">{r.createdAtLabel}</TableCell>
                   <TableCell className="text-muted-foreground">{REQUEST_TYPE_LABELS[r.requestType]}</TableCell>
-                  <TableCell className="text-muted-foreground">{r.assignedAppUserEmail ?? "Sin asignar"}</TableCell>
+                  <TableCell className="text-muted-foreground">{r.assignedName ?? r.assignedAppUserEmail ?? "Sin asignar"}</TableCell>
                 </TableRow>
               ))
             )}

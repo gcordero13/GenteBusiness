@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   ArrowDownNarrowWide,
@@ -8,17 +8,35 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
+  FileText,
+  Image as ImageIcon,
   Inbox,
   MousePointerClick,
+  Search,
+  Truck,
+  UserRound,
+  Wrench,
 } from "lucide-react";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
-import { STATUS_LABELS } from "@/lib/goservicesStatus";
+import { STATUS_COLORS, STATUS_LABELS } from "@/lib/goservicesStatus";
+import {
+  FILTRO_INICIAL,
+  TODAS,
+  contarPorEstado,
+  edadTicket,
+  esperaDemasiado,
+  filtrarSolicitudes,
+  iniciales,
+  type FiltroSolicitudes,
+  type TipoFiltro,
+} from "@/lib/goservicesLista";
 import { GoservicesBoardView } from "./GoservicesBoardView";
 import { GoservicesTableView } from "./GoservicesTableView";
 import { GoservicesTicketDetail } from "./GoservicesTicketDetail";
+import { GoservicesCommentThread } from "./GoservicesCommentThread";
+import { GoservicesViewSwitcher } from "./GoservicesViewSwitcher";
 import type { GoservicesRequestRow, AssignableUser } from "./actions";
 
 export type ViewMode = "list" | "board" | "table";
@@ -32,75 +50,93 @@ export type GoservicesExplorerMode =
     };
 
 const PAGE_SIZE = 10;
-const ALL_TAB = "todas";
+const ESTADOS = Object.keys(STATUS_LABELS);
 
-function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "?";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+const TIPOS: { key: TipoFiltro; label: string; icon?: typeof Wrench }[] = [
+  { key: "todos", label: "Todos los tipos" },
+  { key: "mantenimiento", label: "Mantenimiento", icon: Wrench },
+  { key: "mensajeria", label: "Mensajería", icon: Truck },
+];
+
+// The conversation gets its own column only when there's room for three
+// (list, detail, conversation); below that it goes under the detail.
+const ANCHO_TRES_COLUMNAS = "(min-width: 1360px)";
+
+function suscribirAncho(onChange: () => void) {
+  if (typeof window === "undefined" || !window.matchMedia) return () => {};
+  const mq = window.matchMedia(ANCHO_TRES_COLUMNAS);
+  mq.addEventListener("change", onChange);
+  return () => mq.removeEventListener("change", onChange);
 }
+
+function hayTresColumnas() {
+  return typeof window !== "undefined" && !!window.matchMedia && window.matchMedia(ANCHO_TRES_COLUMNAS).matches;
+}
+
+// "hace 25 min" depends on the clock, so it only renders in the browser
+// (null on the server, so there's no hydration mismatch) and refreshes
+// every minute.
+let ahoraCache = Date.now();
+function suscribirMinuto(onChange: () => void) {
+  const id = setInterval(() => {
+    ahoraCache = Date.now();
+    onChange();
+  }, 60_000);
+  return () => clearInterval(id);
+}
+
+const nombreAsignado = (r: GoservicesRequestRow) => r.assignedName ?? r.assignedAppUserEmail ?? "";
 
 export function GoservicesTicketExplorer({
   requests,
   mode,
-  viewMode = "list",
 }: {
   requests: GoservicesRequestRow[];
   mode: GoservicesExplorerMode;
-  viewMode?: ViewMode;
 }) {
-  // Deep-linking: /solicitudes/goservices?ticket=<id> (also used by the
-  // status-change/assignment emails) should land on that ticket pre-selected
-  // — and on the tab that actually shows it, since a ticket whose status
-  // isn't "Todas" would otherwise be hidden by the default tab filter.
+  // Deep-linking: ?ticket=<id> (also used by the status-change/assignment
+  // emails) lands on that ticket pre-selected - and on the status chip that
+  // actually shows it.
   const searchParams = useSearchParams();
   const deepLinkedRequest = useMemo(() => {
     const ticketId = searchParams.get("ticket");
     return ticketId ? (requests.find((r) => r.id === ticketId) ?? null) : null;
   }, [requests, searchParams]);
 
-  // Deep-link status wins regardless of mode. Otherwise, ejecutor/gestor
-  // users land on "Recibido" (the actionable queue) while a requester's own
-  // "Mis solicitudes" view still defaults to showing everything they've
-  // submitted.
-  const [activeTab, setActiveTab] = useState<string>(
-    () => deepLinkedRequest?.status ?? (mode.kind === "ejecutor" || mode.kind === "gestor" ? "recibido" : ALL_TAB),
-  );
+  // Ejecutor/gestor users land on "Recibido" (the actionable queue); a
+  // requester's own view shows everything they've submitted.
+  const [filtro, setFiltro] = useState<FiltroSolicitudes>(() => ({
+    ...FILTRO_INICIAL,
+    estado: deepLinkedRequest?.status ?? (mode.kind === "readonly" ? TODAS : "recibido"),
+  }));
+  const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [selectedId, setSelectedId] = useState<string | null>(() => deepLinkedRequest?.id ?? null);
-  // Mobile (<md) shows one pane at a time — the list or the selected ticket's
-  // detail — instead of stacking both. A deep link should land straight on
-  // the ticket's detail rather than the list.
+  // Phones show one pane at a time: the list or the selected ticket.
   const [mobileView, setMobileView] = useState<"list" | "detail">(() => (deepLinkedRequest ? "detail" : "list"));
   const [sortDir, setSortDir] = useState<"desc" | "asc">("desc");
   const [page, setPage] = useState(1);
-  // Board/table are gestor-only alternative views (confirmed with the user:
-  // a Kanban-style board grouped by status, and a flat sortable grid),
-  // switched via the `viewMode` prop so the switcher can live in the same
-  // row as the page's type filter instead of inside this component. A click
-  // on a card/row opens that ticket's detail in a modal, without leaving the
-  // board/table view behind.
+  // Tablero/Tabla open a ticket in a modal, keeping the board/table behind.
   const [modalRequestId, setModalRequestId] = useState<string | null>(null);
   const modalRequest = modalRequestId ? (requests.find((r) => r.id === modalRequestId) ?? null) : null;
 
-  const tabs = useMemo(() => [ALL_TAB, ...Object.keys(STATUS_LABELS)], []);
+  const tresColumnas = useSyncExternalStore(suscribirAncho, hayTresColumnas, () => false);
+  const ahora = useSyncExternalStore(suscribirMinuto, () => ahoraCache, () => null);
 
-  // Counts are always against the full, unfiltered-by-tab `requests` prop so
-  // each tab shows "how many total", not "how many on the current page" —
-  // this is what lets the tab bar double as a mini dashboard on mobile,
-  // where the larger GoservicesStatusSummary cards are hidden.
-  const tabCounts = useMemo(() => {
-    const counts: Record<string, number> = { [ALL_TAB]: requests.length };
-    for (const status of Object.keys(STATUS_LABELS)) {
-      counts[status] = requests.filter((r) => r.status === status).length;
-    }
-    return counts;
-  }, [requests]);
+  const esGestor = mode.kind === "gestor";
 
-  const filtered = useMemo(
-    () => (activeTab === ALL_TAB ? requests : requests.filter((r) => r.status === activeTab)),
-    [requests, activeTab],
+  // Each chip counts against every other filter (type, search, Sin asignar)
+  // so the row doubles as a live summary of what's being looked at.
+  const conteo = useMemo(
+    () => contarPorEstado(filtrarSolicitudes(requests, filtro, ["estado"]), ESTADOS),
+    [requests, filtro],
   );
+  const sinAsignar = useMemo(
+    () => filtrarSolicitudes(requests, filtro, ["sinAsignar"]).filter((r) => r.assignedAppUserId === null).length,
+    [requests, filtro],
+  );
+  const filtered = useMemo(() => filtrarSolicitudes(requests, filtro), [requests, filtro]);
+  // The board's columns already are the statuses, so it ignores that chip.
+  const paraTablero = useMemo(() => filtrarSolicitudes(requests, filtro, ["estado"]), [requests, filtro]);
 
   const sorted = useMemo(() => {
     const copy = [...filtered];
@@ -117,21 +153,15 @@ export function GoservicesTicketExplorer({
   const pageEnd = Math.min(safePage * PAGE_SIZE, sorted.length);
   const pageItems = sorted.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
-  // Falls back to the first visible row whenever the previously-selected id
-  // drops out of the filtered/sorted list (tab change, status change, etc.)
-  // without needing a separate effect to sync it.
+  // Falls back to the first visible row whenever the selected one drops out
+  // of the filtered list, without an effect to sync it.
   const selectedRequest = useMemo(() => {
     const found = selectedId ? sorted.find((r) => r.id === selectedId) : undefined;
     return found ?? sorted[0] ?? null;
   }, [sorted, selectedId]);
 
-  function changeTab(tab: string) {
-    setActiveTab(tab);
-    setPage(1);
-  }
-
-  function toggleSort() {
-    setSortDir((d) => (d === "desc" ? "asc" : "desc"));
+  function cambiarFiltro(cambio: Partial<FiltroSolicitudes>) {
+    setFiltro((f) => ({ ...f, ...cambio }));
     setPage(1);
   }
 
@@ -139,176 +169,316 @@ export function GoservicesTicketExplorer({
     setPage(Math.min(Math.max(1, next), totalPages));
   }
 
+  const nombreEstado = filtro.estado === TODAS ? null : (STATUS_LABELS[filtro.estado] ?? filtro.estado).toLowerCase();
+
   return (
-    <div className="flex w-full min-w-0 flex-col gap-3">
-      {viewMode === "board" ? (
-        <GoservicesBoardView requests={requests} onSelect={setModalRequestId} />
-      ) : viewMode === "table" ? (
-        <GoservicesTableView requests={requests} onSelect={setModalRequestId} />
-      ) : (
-    <div
-      className={cn(
-        "flex w-full min-w-0 flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-md",
-        "transition-shadow duration-300 hover:shadow-lg",
-        // Bounded rather than a flat 75vh: tall enough to feel like a real
-        // workspace, but clamped so it never balloons on very tall screens
-        // nor forces excessive scrolling on short ones.
-        "md:h-[70vh] md:max-h-[44rem] md:min-h-[28rem] md:flex-row",
-      )}
-    >
-      {/* LEFT PANE: tabs, sort, list, pagination */}
-      <div
-        className={cn(
-          mobileView === "detail" ? "hidden md:flex" : "flex",
-          "w-full min-w-0 flex-col border-b border-border md:w-[30%] md:min-w-[280px] md:border-r md:border-b-0 md:overflow-hidden",
-        )}
-      >
-        <div className="flex items-center gap-1 overflow-x-auto border-b border-border bg-muted/30 px-2 py-2">
-          {tabs.map((tab) => {
-            const label = tab === ALL_TAB ? "Todas" : (STATUS_LABELS[tab] ?? tab);
-            const active = activeTab === tab;
+    <div className="flex w-full min-w-0 flex-col gap-3 md:min-h-0 md:flex-1">
+      <section aria-label="Filtros" className="flex flex-col gap-2.5 rounded-2xl border border-border bg-card p-3 shadow-sm">
+        <div className="-mx-3 flex gap-1.5 overflow-x-auto px-3 pb-0.5 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0">
+          {[TODAS, ...ESTADOS].map((estado) => {
+            const activo = filtro.estado === estado;
+            const punto = estado === TODAS ? "bg-[#036E6C]" : (STATUS_COLORS[estado]?.dot ?? "bg-slate-400");
             return (
               <button
-                key={tab}
+                key={estado}
                 type="button"
-                onClick={() => changeTab(tab)}
+                aria-pressed={activo}
+                onClick={() => cambiarFiltro({ estado })}
                 className={cn(
-                  "shrink-0 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-all duration-150",
-                  active
-                    ? "bg-[#04B1AF] text-white shadow-sm"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                  "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[13px] whitespace-nowrap transition-colors",
+                  activo
+                    ? "border-[#036E6C] bg-[#036E6C] font-semibold text-white"
+                    : "border-border bg-background font-medium text-foreground/85 hover:bg-muted",
                 )}
               >
-                {label}
+                <span className={cn("size-2 rounded-full", punto, activo && "ring-2 ring-white/70")} />
+                {estado === TODAS ? "Todas" : STATUS_LABELS[estado]}
                 <span
                   className={cn(
-                    "rounded-full px-1.5 py-0.5 text-[10px] leading-none font-semibold tabular-nums",
-                    active ? "bg-white/25 text-white" : "bg-muted text-muted-foreground",
+                    "min-w-5 rounded-full px-1.5 py-0.5 text-center text-[11px] leading-none font-bold tabular-nums",
+                    activo ? "bg-white/25 text-white" : "bg-muted text-muted-foreground",
                   )}
                 >
-                  {tabCounts[tab] ?? 0}
+                  {conteo[estado] ?? 0}
                 </span>
               </button>
             );
           })}
         </div>
 
-        <div className="flex items-center justify-between border-b border-border px-3 py-1.5">
-          <span className="text-xs font-medium text-muted-foreground">
-            {sorted.length} solicitud{sorted.length === 1 ? "" : "es"}
-          </span>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            onClick={toggleSort}
-            title={sortDir === "desc" ? "Más recientes primero" : "Más antiguos primero"}
-          >
-            {sortDir === "desc" ? <ArrowDownNarrowWide className="size-4" /> : <ArrowUpNarrowWide className="size-4" />}
-          </Button>
-        </div>
-
-        <div className="max-h-[32rem] flex-1 overflow-y-auto md:max-h-none">
-          {pageItems.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center">
-              <Inbox className="size-8 text-muted-foreground/40" />
-              <p className="text-sm text-muted-foreground">No hay solicitudes.</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex h-9 min-w-0 flex-[1_1_240px] items-center gap-2 rounded-lg border border-border bg-background px-3 text-muted-foreground focus-within:border-[#04B1AF] sm:max-w-80">
+            <Search className="size-4 shrink-0" />
+            <span className="sr-only">Buscar solicitudes</span>
+            <input
+              type="search"
+              value={filtro.texto}
+              onChange={(e) => cambiarFiltro({ texto: e.target.value })}
+              placeholder="Buscar #ticket, persona o detalle"
+              className="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
+            />
+          </label>
+          <div role="group" aria-label="Tipo de solicitud" className="flex shrink-0 gap-0.5 rounded-lg bg-muted p-0.5">
+            {TIPOS.map(({ key, label, icon: Icon }) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={filtro.tipo === key}
+                onClick={() => cambiarFiltro({ tipo: key })}
+                className={cn(
+                  "inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors",
+                  filtro.tipo === key
+                    ? "bg-background font-semibold text-foreground shadow-sm"
+                    : "font-medium text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {Icon && <Icon className="size-3.5" />}
+                {key === "todos" ? (
+                  <>
+                    <span className="sm:hidden">Todos</span>
+                    <span className="hidden sm:inline">{label}</span>
+                  </>
+                ) : (
+                  label
+                )}
+              </button>
+            ))}
+          </div>
+          {esGestor && (
+            <button
+              type="button"
+              aria-pressed={filtro.sinAsignar}
+              onClick={() => cambiarFiltro({ sinAsignar: !filtro.sinAsignar })}
+              className={cn(
+                "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-dashed px-3 text-xs font-semibold transition-colors",
+                filtro.sinAsignar
+                  ? "border-orange-600 bg-orange-600 text-white"
+                  : "border-orange-300 bg-orange-50 text-orange-800 hover:bg-orange-100",
+              )}
+            >
+              <UserRound className="size-3.5" />
+              Sin asignar
+              <span
+                className={cn(
+                  "min-w-5 rounded-full px-1.5 py-0.5 text-center text-[11px] leading-none tabular-nums",
+                  filtro.sinAsignar ? "bg-white/25" : "bg-white",
+                )}
+              >
+                {sinAsignar}
+              </span>
+            </button>
+          )}
+          {esGestor && (
+            <div className="ml-auto">
+              <GoservicesViewSwitcher value={viewMode} onChange={setViewMode} />
             </div>
-          ) : (
-            pageItems.map((r) => {
-              const isSelected = selectedRequest?.id === r.id;
-              return (
-                <button
-                  key={r.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedId(r.id);
-                    setMobileView("detail");
-                  }}
-                  className={cn(
-                    "flex w-full items-start gap-3 border-b border-l-4 border-border/60 border-l-transparent px-3 py-3 text-left transition-colors",
-                    isSelected
-                      ? "border-l-[#04B1AF] bg-[#04B1AF]/10"
-                      : "hover:border-l-[#04B1AF]/30 hover:bg-muted/60",
-                  )}
-                >
-                  <Avatar
-                    size="sm"
-                    className={cn("mt-0.5 transition-all", isSelected && "ring-2 ring-[#04B1AF]/50")}
-                  >
-                    <AvatarFallback className="bg-[#04B1AF]/15 text-[#04B1AF]">{initials(r.requesterName)}</AvatarFallback>
-                  </Avatar>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-semibold">
-                      <span className="font-normal text-muted-foreground">#{r.requestNumber}</span> · {r.requesterName}
-                    </p>
-                    <p className="truncate text-xs text-muted-foreground">{r.typeLabel}</p>
-                    <p className="truncate text-xs text-muted-foreground/80">{r.createdAtLabel}</p>
-                  </div>
-                </button>
-              );
-            })
           )}
         </div>
+      </section>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
-          <span>
-            {pageStart} - {pageEnd} de {sorted.length}
-          </span>
-          <div className="flex items-center gap-1">
-            <Button variant="ghost" size="icon-xs" disabled={safePage <= 1} onClick={() => goToPage(1)}>
-              <ChevronsLeft className="size-3.5" />
-            </Button>
-            <Button variant="ghost" size="icon-xs" disabled={safePage <= 1} onClick={() => goToPage(safePage - 1)}>
-              <ChevronLeft className="size-3.5" />
-            </Button>
-            <Button variant="ghost" size="icon-xs" disabled={safePage >= totalPages} onClick={() => goToPage(safePage + 1)}>
-              <ChevronRight className="size-3.5" />
-            </Button>
-          </div>
-          <span>Página {safePage}</span>
+      {viewMode === "board" ? (
+        <GoservicesBoardView requests={paraTablero} onSelect={setModalRequestId} />
+      ) : viewMode === "table" ? (
+        <GoservicesTableView requests={filtered} onSelect={setModalRequestId} />
+      ) : (
+        <div className="flex w-full min-w-0 flex-col gap-3 md:min-h-[30rem] md:flex-1 md:flex-row">
+          {/* LIST */}
+          <section
+            aria-label="Solicitudes"
+            className={cn(
+              mobileView === "detail" ? "hidden md:flex" : "flex",
+              "w-full min-w-0 flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-sm md:w-[340px] md:shrink-0 lg:w-[370px] min-[1360px]:w-[340px]",
+            )}
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-border px-3.5 py-2">
+              <span className="text-[13px] font-semibold text-foreground/80">
+                {sorted.length} {sorted.length === 1 ? "solicitud" : "solicitudes"}
+                {nombreEstado && <span className="font-normal text-muted-foreground"> · {nombreEstado}</span>}
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 gap-1.5 px-2 text-xs font-medium text-muted-foreground"
+                onClick={() => {
+                  setSortDir((d) => (d === "desc" ? "asc" : "desc"));
+                  setPage(1);
+                }}
+              >
+                {sortDir === "desc" ? <ArrowDownNarrowWide className="size-3.5" /> : <ArrowUpNarrowWide className="size-3.5" />}
+                {sortDir === "desc" ? "Más recientes" : "Más antiguas"}
+              </Button>
+            </div>
+
+            <div className="max-h-[34rem] flex-1 space-y-1 overflow-y-auto p-2 md:max-h-none">
+              {pageItems.length === 0 ? (
+                <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center">
+                  <Inbox className="size-8 text-muted-foreground/40" />
+                  <p className="text-sm text-muted-foreground">No hay solicitudes con estos filtros.</p>
+                </div>
+              ) : (
+                pageItems.map((r) => {
+                  const isSelected = selectedRequest?.id === r.id;
+                  const viejo = ahora !== null && esperaDemasiado(r, ahora);
+                  const asignado = nombreAsignado(r);
+                  return (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedId(r.id);
+                        setMobileView("detail");
+                      }}
+                      className={cn(
+                        "flex w-full flex-col gap-1 rounded-xl border px-3 py-2.5 text-left transition-colors",
+                        isSelected
+                          ? "border-[#04B1AF]/50 bg-[#04B1AF]/10"
+                          : "border-transparent hover:bg-muted/70",
+                      )}
+                    >
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span className="text-xs text-muted-foreground tabular-nums">#{r.requestNumber}</span>
+                          <span className="truncate text-sm font-semibold">{r.typeLabel}</span>
+                          <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                            {r.requestType === "mantenimiento" ? "Mant." : "Mens."}
+                          </span>
+                          {filtro.estado === TODAS && (
+                            <span
+                              title={r.statusLabel}
+                              className={cn("size-2 shrink-0 rounded-full", STATUS_COLORS[r.status]?.dot ?? "bg-slate-400")}
+                            />
+                          )}
+                        </span>
+                        <span
+                          className={cn(
+                            "shrink-0 text-xs",
+                            viejo ? "font-semibold text-orange-700" : "text-muted-foreground",
+                          )}
+                        >
+                          {ahora === null ? r.createdAtLabel : edadTicket(r.createdAtIso, ahora)}
+                        </span>
+                      </span>
+                      <span className="truncate text-[13px] text-foreground/75">{r.detalle}</span>
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                          <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-[#04B1AF]/15 text-[9px] font-bold text-[#036E6C]">
+                            {iniciales(r.requesterName)}
+                          </span>
+                          <span className="truncate">
+                            {r.requesterName}
+                            {r.departmentName ? ` · ${r.departmentName}` : ""}
+                          </span>
+                        </span>
+                        <span className="flex shrink-0 items-center gap-1.5">
+                          {r.fotoDriveId && <ImageIcon className="size-3.5 text-muted-foreground" aria-label="Tiene foto" />}
+                          {r.documentoDriveId && (
+                            <FileText className="size-3.5 text-muted-foreground" aria-label="Tiene documento" />
+                          )}
+                          {r.assignedAppUserId === null ? (
+                            <span className="rounded-md border border-orange-200 bg-orange-50 px-1.5 py-px text-[10px] font-semibold text-orange-800">
+                              Sin asignar
+                            </span>
+                          ) : (
+                            <span title={asignado} className="flex items-center gap-1 text-[11px] text-foreground/70">
+                              <span className="flex size-5 items-center justify-center rounded-full bg-[#1F4E4D] text-[9px] font-bold text-white">
+                                {iniciales(r.assignedName ?? asignado.split("@")[0])}
+                              </span>
+                              <span className="max-w-20 truncate">
+                                {r.assignedName ? r.assignedName.split(/\s+/)[0] : asignado.split("@")[0]}
+                              </span>
+                            </span>
+                          )}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 border-t border-border px-3.5 py-1.5 text-xs text-muted-foreground">
+              <span>
+                {pageStart} – {pageEnd} de {sorted.length}
+              </span>
+              <div className="flex items-center gap-1">
+                <Button variant="ghost" size="icon-xs" aria-label="Primera página" disabled={safePage <= 1} onClick={() => goToPage(1)}>
+                  <ChevronsLeft className="size-3.5" />
+                </Button>
+                <Button variant="ghost" size="icon-xs" aria-label="Página anterior" disabled={safePage <= 1} onClick={() => goToPage(safePage - 1)}>
+                  <ChevronLeft className="size-3.5" />
+                </Button>
+                <span className="px-1 tabular-nums">
+                  {safePage} / {totalPages}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="Página siguiente"
+                  disabled={safePage >= totalPages}
+                  onClick={() => goToPage(safePage + 1)}
+                >
+                  <ChevronRight className="size-3.5" />
+                </Button>
+              </div>
+            </div>
+          </section>
+
+          {/* DETAIL (+ the conversation below it when there's no room for a third column) */}
+          <section
+            aria-label="Detalle del ticket"
+            className={cn(
+              mobileView === "list" ? "hidden md:block" : "block",
+              "min-w-0 flex-1 overflow-y-auto rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-5",
+            )}
+          >
+            <button
+              type="button"
+              onClick={() => setMobileView("list")}
+              className="mb-3 flex min-h-10 items-center gap-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground md:hidden"
+            >
+              <ChevronLeft className="size-4" />
+              Volver a la lista
+            </button>
+            {!selectedRequest ? (
+              <div className="flex h-full flex-col items-center justify-center gap-2 py-10 text-center">
+                <MousePointerClick className="size-8 text-muted-foreground/40" />
+                <p className="text-sm text-muted-foreground">Selecciona una solicitud para ver el detalle.</p>
+              </div>
+            ) : (
+              // Keyed by ticket so the assign/status controls get a clean
+              // rebuild on every navigation.
+              <GoservicesTicketDetail
+                key={selectedRequest.id}
+                request={selectedRequest}
+                mode={mode}
+                showComments={!tresColumnas}
+              />
+            )}
+          </section>
+
+          {/* CONVERSATION */}
+          {tresColumnas && selectedRequest && (
+            <section
+              aria-label="Conversación"
+              className="flex w-[300px] shrink-0 flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-sm"
+            >
+              <GoservicesCommentThread
+                key={selectedRequest.id}
+                requestId={selectedRequest.id}
+                canComment={mode.kind !== "readonly"}
+                fill
+              />
+            </section>
+          )}
         </div>
-      </div>
-
-      {/* RIGHT PANE: status stepper, fields grid, context actions */}
-      <div
-        className={cn(
-          mobileView === "list" ? "hidden md:block" : "block",
-          "min-w-0 flex-1 overflow-y-auto p-5",
-        )}
-      >
-        <button
-          type="button"
-          onClick={() => setMobileView("list")}
-          className="mb-4 flex items-center gap-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground md:hidden"
-        >
-          <ChevronLeft className="size-4" />
-          Volver a la lista
-        </button>
-        {!selectedRequest ? (
-          <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
-            <MousePointerClick className="size-8 text-muted-foreground/40" />
-            <p className="text-sm text-muted-foreground">Selecciona una solicitud para ver el detalle.</p>
-          </div>
-        ) : (
-          // Keyed by tab+ticket (not just ticket id) so the whole detail
-          // subtree — fields, assign/status controls, comment thread — gets
-          // a clean teardown and rebuild on every navigation, never a
-          // partial re-render that could leave a previous ticket's controls
-          // behind alongside the new one.
-          <GoservicesTicketDetail key={`${activeTab}:${selectedRequest.id}`} request={selectedRequest} mode={mode} />
-        )}
-      </div>
-    </div>
       )}
 
-      {/* Tablero/Tabla open the ticket in a modal instead of switching back
-          to the Lista view, so the board/table stay in place behind it. */}
       <Dialog open={!!modalRequest} onOpenChange={(open) => !open && setModalRequestId(null)}>
-        <DialogContent className="sm:max-w-2xl">
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>Detalle de la solicitud</DialogTitle>
           </DialogHeader>
-          {modalRequest && <GoservicesTicketDetail key={modalRequest.id} request={modalRequest} mode={mode} />}
+          {modalRequest && <GoservicesTicketDetail key={modalRequest.id} request={modalRequest} mode={mode} showComments />}
         </DialogContent>
       </Dialog>
     </div>

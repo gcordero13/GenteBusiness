@@ -117,7 +117,7 @@ export function AssignedRequestStatusSelect({
     return (
       <div className="space-y-1" ref={containerRef}>
         <Select value={status} onValueChange={(v) => v && onSelectChange(v as GoservicesStatus)} disabled={isPending}>
-          <SelectTrigger className="w-40"><SelectValue>{(v: string) => STATUS_LABELS[v] ?? v}</SelectValue></SelectTrigger>
+          <SelectTrigger className="w-full"><SelectValue>{(v: string) => STATUS_LABELS[v] ?? v}</SelectValue></SelectTrigger>
           <SelectContent>
             {options.map((value) => (
               <SelectItem key={value} value={value}>{STATUS_LABELS[value] ?? value}</SelectItem>

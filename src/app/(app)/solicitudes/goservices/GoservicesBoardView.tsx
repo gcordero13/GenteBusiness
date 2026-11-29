@@ -93,9 +93,9 @@ export function GoservicesBoardView({
   }
 
   return (
-    <div className="flex w-full min-w-0 flex-col gap-2">
+    <div className="flex w-full min-w-0 flex-col gap-2 md:min-h-0 md:flex-1">
       {error && <p className="text-xs text-red-600">{error}</p>}
-      <div className="flex w-full min-w-0 gap-3 overflow-x-auto rounded-2xl border border-border bg-card p-3 shadow-md md:h-[70vh] md:max-h-[44rem] md:min-h-[28rem]">
+      <div className="flex w-full min-w-0 gap-3 overflow-x-auto rounded-2xl border border-border bg-card p-3 shadow-md md:min-h-[28rem] md:flex-1">
         {COLUMN_ORDER.map((status) => {
           const colors = STATUS_COLORS[status] ?? STATUS_COLORS.recibido;
           const items = columns.get(status) ?? [];
@@ -171,7 +171,7 @@ export function GoservicesBoardView({
                         </div>
                       </div>
                       <p className="truncate text-[11px] text-muted-foreground">
-                        {r.assignedAppUserEmail ?? "Sin asignar"}
+                        {r.assignedName ?? r.assignedAppUserEmail ?? "Sin asignar"}
                       </p>
                       <p className="truncate text-[10px] text-muted-foreground/80">{r.createdAtLabel}</p>
                     </button>

@@ -250,6 +250,8 @@ export interface GoservicesRequestRow {
   statusLabel: string;
   assignedAppUserId: string | null;
   assignedAppUserEmail: string | null;
+  /** The assignee's name from the contacts directory, when there is one. */
+  assignedName: string | null;
   ubicacion: string | null;
   subcategoria: string | null;
   contactoNombre: string | null;
@@ -306,11 +308,16 @@ function toRow(r: {
   documento_url: string | null;
   documento_drive_id: string | null;
   documento_item_id: string | null;
-}, assignedAppUserEmail: string | null = null): GoservicesRequestRow {
+}, assigned: AssignedUser | null = null): GoservicesRequestRow {
   return {
     id: r.id,
     requestNumber: r.request_number,
-    createdAtLabel: new Date(r.created_at).toLocaleDateString("es-DO", { year: "numeric", month: "short", day: "numeric" }),
+    createdAtLabel: new Date(r.created_at).toLocaleDateString("es-DO", {
+      timeZone: "America/Santo_Domingo",
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+    }),
     createdAtIso: r.created_at,
     requestType: r.request_type,
     typeLabel: typeLabel(r),
@@ -320,7 +327,8 @@ function toRow(r: {
     status: r.status,
     statusLabel: STATUS_LABELS[r.status] ?? r.status,
     assignedAppUserId: r.assigned_app_user_id,
-    assignedAppUserEmail,
+    assignedAppUserEmail: assigned?.email ?? null,
+    assignedName: assigned?.name ?? null,
     ubicacion: r.ubicacion,
     subcategoria: r.subcategoria,
     contactoNombre: r.contacto_nombre,
@@ -342,12 +350,33 @@ function toRow(r: {
 // ambiguous. A separate admin-client lookup sidesteps that entirely, and
 // also ensures the email resolves even when the viewing requester wouldn't
 // otherwise have visibility into another app_user's row under RLS.
-async function buildAssignedEmailMap(assignedAppUserIds: (string | null)[]): Promise<Map<string, string>> {
+interface AssignedUser {
+  email: string;
+  name: string | null;
+}
+
+// Names come from the contacts directory (app_users.full_name is rarely
+// filled in), so the list can say "Rafael Díaz" instead of an email.
+async function buildAssignedMap(assignedAppUserIds: (string | null)[]): Promise<Map<string, AssignedUser>> {
   const ids = Array.from(new Set(assignedAppUserIds.filter((id): id is string => !!id)));
   if (ids.length === 0) return new Map();
   const admin = createAdminClient();
-  const { data } = await admin.from("app_users").select("id, email").in("id", ids);
-  return new Map((data ?? []).map((u: { id: string; email: string }) => [u.id, u.email]));
+  const { data } = await admin.from("app_users").select("id, email, full_name").in("id", ids);
+  const users = (data ?? []) as { id: string; email: string; full_name: string | null }[];
+  const emails = users.map((u) => u.email);
+  const { data: contacts } =
+    emails.length > 0
+      ? await admin.from("contacts").select("email, first_name, last_name").in("email", emails)
+      : { data: [] };
+  const nameByEmail = new Map(
+    ((contacts ?? []) as { email: string; first_name: string; last_name: string }[]).map((c) => [
+      c.email,
+      `${c.first_name} ${c.last_name}`.trim(),
+    ]),
+  );
+  return new Map(
+    users.map((u) => [u.id, { email: u.email, name: u.full_name || nameByEmail.get(u.email) || null }]),
+  );
 }
 
 export async function listMyGoservicesRequests(): Promise<GoservicesRequestRow[]> {
@@ -366,8 +395,8 @@ export async function listMyGoservicesRequests(): Promise<GoservicesRequestRow[]
     .order("created_at", { ascending: false });
 
   const rows = data ?? [];
-  const emailMap = await buildAssignedEmailMap(rows.map((r) => r.assigned_app_user_id));
-  return rows.map((r) => toRow(r, r.assigned_app_user_id ? (emailMap.get(r.assigned_app_user_id) ?? null) : null));
+  const assignedMap = await buildAssignedMap(rows.map((r) => r.assigned_app_user_id));
+  return rows.map((r) => toRow(r, r.assigned_app_user_id ? (assignedMap.get(r.assigned_app_user_id) ?? null) : null));
 }
 
 export async function listAssignedGoservicesRequests(): Promise<GoservicesRequestRow[]> {
@@ -408,8 +437,8 @@ export async function listAssignedGoservicesRequests(): Promise<GoservicesReques
     .order("created_at", { ascending: false });
 
   const rows = data ?? [];
-  const emailMap = await buildAssignedEmailMap(rows.map((r) => r.assigned_app_user_id));
-  return rows.map((r) => toRow(r, r.assigned_app_user_id ? (emailMap.get(r.assigned_app_user_id) ?? null) : null));
+  const assignedMap = await buildAssignedMap(rows.map((r) => r.assigned_app_user_id));
+  return rows.map((r) => toRow(r, r.assigned_app_user_id ? (assignedMap.get(r.assigned_app_user_id) ?? null) : null));
 }
 
 const GOSERVICES_REQUESTS_SELECT =
@@ -441,11 +470,11 @@ export async function listAllGoservicesRequests(filters: { type?: string; status
     if (pageRows.length < PAGE_SIZE) break;
   }
 
-  const emailMap = await buildAssignedEmailMap(allRows.map((r) => r.assigned_app_user_id as string | null));
+  const assignedMap = await buildAssignedMap(allRows.map((r) => r.assigned_app_user_id as string | null));
   return allRows.map((r) =>
     toRow(
       r as Parameters<typeof toRow>[0],
-      r.assigned_app_user_id ? (emailMap.get(r.assigned_app_user_id as string) ?? null) : null,
+      r.assigned_app_user_id ? (assignedMap.get(r.assigned_app_user_id as string) ?? null) : null,
     ),
   );
 }
@@ -521,12 +550,19 @@ export async function listAssignableUsers(): Promise<AssignableUser[]> {
 export interface GoservicesCommentRow {
   id: string;
   authorEmail: string;
+  /** From the contacts directory; null when the author has no contact. */
+  authorName: string | null;
+  /** Written by whoever is looking (shown on the right, as "Tú"). */
+  mine: boolean;
   body: string;
   createdAtLabel: string;
 }
 
 export async function listGoservicesComments(requestId: string): Promise<GoservicesCommentRow[]> {
   const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
   const { data, error } = await supabase
     .from("goservices_request_comments")
     .select("id, body, created_at, author_app_user_id")
@@ -534,22 +570,21 @@ export async function listGoservicesComments(requestId: string): Promise<Goservi
     .order("created_at", { ascending: true });
   if (error || !data) return [];
 
-  const authorIds = [...new Set(data.map((c) => c.author_app_user_id))];
-  const admin = createAdminClient();
-  const { data: authors } = authorIds.length > 0
-    ? await admin.from("app_users").select("id, email").in("id", authorIds)
-    : { data: [] };
-  const emailById = new Map((authors ?? []).map((a: { id: string; email: string }) => [a.id, a.email]));
+  const authors = await buildAssignedMap(data.map((c) => c.author_app_user_id));
 
   return data.map((c) => ({
     id: c.id,
-    authorEmail: emailById.get(c.author_app_user_id) ?? "Desconocido",
+    authorEmail: authors.get(c.author_app_user_id)?.email ?? "Desconocido",
+    authorName: authors.get(c.author_app_user_id)?.name ?? null,
+    mine: !!user && c.author_app_user_id === user.id,
     body: c.body,
+    // Dominican time: the server runs in UTC.
     createdAtLabel: new Date(c.created_at).toLocaleString("es-DO", {
+      timeZone: "America/Santo_Domingo",
       year: "numeric",
       month: "short",
       day: "numeric",
-      hour: "2-digit",
+      hour: "numeric",
       minute: "2-digit",
     }),
   }));

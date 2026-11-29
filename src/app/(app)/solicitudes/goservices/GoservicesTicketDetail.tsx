@@ -1,21 +1,11 @@
 "use client";
 
-import {
-  CheckCircle2,
-  Eye,
-  FileText,
-} from "lucide-react";
+import { Check, FileText, Image as ImageIcon, Truck, Wrench } from "lucide-react";
 import type { ReactNode } from "react";
-import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { STATUS_LABELS, type GoservicesStatus } from "@/lib/goservicesStatus";
+import { fechaHoraTicket } from "@/lib/goservicesLista";
 import { GoservicesStatusBadge } from "./GoservicesStatusBadge";
 import { GoservicesCommentThread } from "./GoservicesCommentThread";
 import type { GoservicesRequestRow } from "./actions";
@@ -33,181 +23,223 @@ const UBICACION_LABELS: Record<string, string> = {
   alojamiento: "Alojamiento",
 };
 
-// The lifecycle sequence differs by request type: "finalizado_ejecutor" is a
-// mantenimiento-only concept (see AssignedRequestStatusSelect) and must never
-// show up in a mensajería ticket's stepper.
+// The lifecycle differs by request type: "finalizado_ejecutor" is a
+// mantenimiento-only step (see AssignedRequestStatusSelect).
 const MANTENIMIENTO_STEPS: GoservicesStatus[] = ["recibido", "en_proceso", "finalizado_ejecutor", "completado"];
 const MENSAJERIA_STEPS: GoservicesStatus[] = ["recibido", "en_proceso", "completado"];
 
-function Field({ label, children, tall }: { label: string; children: ReactNode; tall?: boolean }) {
+function Dato({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0 space-y-0.5">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="text-sm font-medium break-words">{children}</dd>
+    </div>
+  );
+}
+
+function Seccion({ titulo, children }: { titulo: string; children: ReactNode }) {
   return (
     <div className="space-y-1.5">
-      <p className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">{label}</p>
-      <div
-        className={cn(
-          "rounded-lg border border-border/60 bg-muted/50 px-3 py-2 text-sm",
-          tall ? "max-h-40 overflow-y-auto whitespace-pre-wrap" : "truncate",
-        )}
-      >
-        {children}
-      </div>
+      <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">{titulo}</h3>
+      {children}
     </div>
   );
 }
 
 function StatusStepper({ request }: { request: GoservicesRequestRow }) {
-  if (request.status === "cancelado") {
-    return <GoservicesStatusBadge status="cancelado" label={STATUS_LABELS.cancelado} />;
-  }
+  if (request.status === "cancelado") return null;
 
   const steps = request.requestType === "mantenimiento" ? MANTENIMIENTO_STEPS : MENSAJERIA_STEPS;
-  // "En espera" is a pause, not a forward step in the sequence — the stepper
-  // freezes at the last real step reached ("En proceso") and an extra badge
-  // next to it communicates the pause, instead of trying to fit "En espera"
-  // into the linear progression.
-  const isOnHold = request.status === "en_espera";
-  const currentIndex = steps.indexOf((isOnHold ? "en_proceso" : request.status) as GoservicesStatus);
+  // "En espera" is a pause, not a step: the stepper stays at "En proceso"
+  // and the status badge in the header says it's paused.
+  const currentIndex = steps.indexOf((request.status === "en_espera" ? "en_proceso" : request.status) as GoservicesStatus);
 
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+    <ol aria-label="Progreso" className="flex flex-wrap items-center gap-y-2">
       {steps.map((step, index) => {
         const reached = currentIndex >= 0 && index <= currentIndex;
         return (
-          <span
-            key={step}
-            className={cn(
-              "inline-flex items-center gap-1.5 text-sm",
-              reached ? "font-medium text-foreground" : "text-muted-foreground",
+          <li key={step} className="flex items-center">
+            {index > 0 && (
+              <span
+                aria-hidden="true"
+                className={cn("mx-2 h-0.5 w-5 rounded-full sm:w-8", reached ? "bg-[#036E6C]" : "bg-border")}
+              />
             )}
-          >
-            <CheckCircle2 className={cn("size-4", reached ? "text-emerald-500" : "text-muted-foreground/40")} />
-            {STATUS_LABELS[step]}
-          </span>
+            <span
+              className={cn(
+                "inline-flex items-center gap-1.5 text-[13px]",
+                reached ? "font-semibold text-[#036E6C]" : "text-muted-foreground",
+              )}
+            >
+              <span
+                className={cn(
+                  "flex size-5 items-center justify-center rounded-full text-[10px] font-bold",
+                  reached ? "bg-[#036E6C] text-white" : "border-2 border-border",
+                )}
+              >
+                {reached ? <Check className="size-3" strokeWidth={3} /> : index + 1}
+              </span>
+              {STATUS_LABELS[step]}
+            </span>
+          </li>
         );
       })}
-      {isOnHold && <GoservicesStatusBadge status="en_espera" label={STATUS_LABELS.en_espera} />}
-    </div>
+    </ol>
   );
 }
 
-// Shared ticket-detail content — rendered both inline (two-pane "Lista"
-// view's right pane) and inside a modal (opened from the Tablero/Tabla
-// views), so the two never drift apart.
+// Shared ticket detail: the Lista view's middle pane and the modal opened
+// from Tablero/Tabla. Order approved with the user (2026-11-29): who/what,
+// progress, the actions (assign, status), then the request itself, its
+// data, attachments, and the conversation when it has no column of its own.
 export function GoservicesTicketDetail({
   request,
   mode,
+  showComments = true,
 }: {
   request: GoservicesRequestRow;
   mode: GoservicesExplorerMode;
+  showComments?: boolean;
 }) {
+  const esMantenimiento = request.requestType === "mantenimiento";
+  const Icono = esMantenimiento ? Wrench : Truck;
+  const ubicacion = request.ubicacion ? (UBICACION_LABELS[request.ubicacion] ?? request.ubicacion) : null;
+  const asignado = request.assignedName ?? request.assignedAppUserEmail;
+  const tieneFoto = Boolean(request.fotoDriveId && request.fotoItemId);
+  const tieneDocumento = Boolean(request.documentoDriveId && request.documentoItemId);
+
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/60 bg-muted/30 p-3">
-        <p className="text-sm font-semibold text-foreground">Ticket #{request.requestNumber}</p>
-        <div className="flex flex-wrap items-center gap-3">
-          <StatusStepper request={request} />
-          {request.fotoDriveId && request.fotoItemId && (
-            <Dialog>
-              <DialogTrigger render={<Button variant="secondary" size="sm" className="rounded-full" />}>
-                <Eye className="size-3.5" />
-                Ver Foto
-              </DialogTrigger>
-              <DialogContent className="sm:max-w-2xl">
-                <DialogHeader>
-                  <DialogTitle>Foto de la solicitud</DialogTitle>
-                </DialogHeader>
-                <img
-                  src={`/api/goservices/attachment/${request.fotoDriveId}/${request.fotoItemId}`}
-                  alt="Foto de la solicitud"
-                  className="max-h-[70vh] w-full object-contain"
-                />
-              </DialogContent>
-            </Dialog>
-          )}
-          {request.documentoDriveId && request.documentoItemId && (
-            <a
-              href={`/api/goservices/attachment/${request.documentoDriveId}/${request.documentoItemId}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1 text-sm font-medium transition-colors hover:bg-muted"
-            >
-              <FileText className="size-3.5" />
-              Ver documento
-            </a>
-          )}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-[#04B1AF]/12 text-[#036E6C]">
+            <Icono className="size-5" />
+          </span>
+          <div className="min-w-0">
+            <h2 className="text-lg font-bold sm:text-xl">
+              #{request.requestNumber} · {request.typeLabel}
+            </h2>
+            <p className="text-[13px] text-muted-foreground">
+              {REQUEST_TYPE_LABELS[request.requestType]}
+              {esMantenimiento && ubicacion ? ` · ${ubicacion}` : ""} · Creada {fechaHoraTicket(request.createdAtIso)}
+            </p>
+          </div>
         </div>
+        <GoservicesStatusBadge status={request.status} label={request.statusLabel} />
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div className="space-y-4">
-          <Field label="Ticket">#{request.requestNumber}</Field>
-          <Field label="Tipo de solicitud">{request.typeLabel}</Field>
-          <Field label="Detalle de solicitud" tall>
-            {request.detalle}
-          </Field>
-          <Field label="Estatus">{request.statusLabel}</Field>
-          {mode.kind !== "gestor" && (
-            <Field label="Asignado a">{request.assignedAppUserEmail ?? "Sin asignar"}</Field>
-          )}
-        </div>
-        <div className="space-y-4">
-          <Field label="Solicitud">{REQUEST_TYPE_LABELS[request.requestType]}</Field>
-          {request.requestType === "mantenimiento" ? (
-            <>
-              <Field label="Categoria">{request.subcategoria ?? "—"}</Field>
-              <Field label="Ubicación">
-                {request.ubicacion ? (UBICACION_LABELS[request.ubicacion] ?? request.ubicacion) : "—"}
-              </Field>
-            </>
-          ) : (
-            <>
-              <Field label="Nombre de contacto">{request.contactoNombre ?? "—"}</Field>
-              <Field label="Teléfono">{request.contactoTelefono ?? "—"}</Field>
-              <Field label="Dirección">{request.contactoDireccion ?? "—"}</Field>
-            </>
-          )}
-          <Field label="Fecha de Creación">{request.createdAtLabel}</Field>
-        </div>
-      </div>
+      <StatusStepper request={request} />
 
-      {mode.kind !== "readonly" && (
-        <div className="rounded-xl border border-border/60 bg-muted/30 p-3">
-          {mode.kind === "gestor" && (
-            <div className="flex flex-wrap gap-4">
-              <div className="space-y-1.5">
-                <p className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
-                  Asignado a
-                </p>
-                <AssignRequestSelect
-                  requestId={request.id}
-                  assignedAppUserId={request.assignedAppUserId}
-                  users={mode.assignableUsers.filter(
-                    (u) => u.ejecutorType === null || u.ejecutorType === request.requestType,
-                  )}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <p className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">Estatus</p>
-                <AssignedRequestStatusSelect
-                  requestId={request.id}
-                  status={request.status}
-                  requestType={request.requestType}
-                  allStatuses
-                />
-              </div>
-            </div>
-          )}
-          {mode.kind === "ejecutor" && (
+      {mode.kind === "gestor" && (
+        <div className="grid gap-3 rounded-xl border border-[#04B1AF]/20 bg-[#04B1AF]/[0.05] p-3 sm:grid-cols-2">
+          <div className="min-w-0 space-y-1.5">
+            <p className="text-xs font-semibold text-foreground/75">Asignado a</p>
+            <AssignRequestSelect
+              requestId={request.id}
+              assignedAppUserId={request.assignedAppUserId}
+              users={mode.assignableUsers.filter(
+                (u) => u.ejecutorType === null || u.ejecutorType === request.requestType,
+              )}
+            />
+          </div>
+          <div className="min-w-0 space-y-1.5">
+            <p className="text-xs font-semibold text-foreground/75">Estatus</p>
             <AssignedRequestStatusSelect
               requestId={request.id}
               status={request.status}
               requestType={request.requestType}
+              allStatuses
             />
-          )}
+          </div>
+        </div>
+      )}
+      {mode.kind === "ejecutor" && (
+        <div className="rounded-xl border border-[#04B1AF]/20 bg-[#04B1AF]/[0.05] p-3">
+          <AssignedRequestStatusSelect requestId={request.id} status={request.status} requestType={request.requestType} />
         </div>
       )}
 
-      <GoservicesCommentThread requestId={request.id} canComment={mode.kind !== "readonly"} />
+      <Seccion titulo="Detalle de la solicitud">
+        <p className="max-h-48 overflow-y-auto text-[15px] leading-relaxed whitespace-pre-wrap">{request.detalle}</p>
+      </Seccion>
+
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 border-t border-border pt-4 lg:grid-cols-3">
+        <Dato label="Solicitado por">{request.requesterName}</Dato>
+        <Dato label="Departamento">{request.departmentName ?? "—"}</Dato>
+        {esMantenimiento ? (
+          <>
+            <Dato label="Ubicación">{ubicacion ?? "—"}</Dato>
+            <Dato label="Categoría">{request.subcategoria ?? request.typeLabel}</Dato>
+          </>
+        ) : (
+          <>
+            <Dato label="Nombre de contacto">{request.contactoNombre ?? "—"}</Dato>
+            <Dato label="Teléfono">{request.contactoTelefono ?? "—"}</Dato>
+            <Dato label="Dirección">{request.contactoDireccion ?? "—"}</Dato>
+          </>
+        )}
+        {mode.kind !== "gestor" && <Dato label="Asignado a">{asignado ?? "Sin asignar"}</Dato>}
+      </dl>
+
+      {(tieneFoto || tieneDocumento) && (
+        <Seccion titulo="Adjuntos">
+          <div className="flex flex-wrap gap-2">
+            {tieneFoto && (
+              <Dialog>
+                <DialogTrigger
+                  render={
+                    <button
+                      type="button"
+                      className="flex items-center gap-2.5 rounded-xl border border-border py-1.5 pr-3 pl-1.5 text-left transition-colors hover:bg-muted"
+                    />
+                  }
+                >
+                  <span className="flex size-10 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                    <ImageIcon className="size-4" />
+                  </span>
+                  <span className="flex flex-col">
+                    <span className="text-sm font-semibold">Foto de la solicitud</span>
+                    <span className="text-xs font-medium text-[#036E6C]">Ver foto</span>
+                  </span>
+                </DialogTrigger>
+                <DialogContent className="sm:max-w-2xl">
+                  <DialogHeader>
+                    <DialogTitle>Foto de la solicitud</DialogTitle>
+                  </DialogHeader>
+                  <img
+                    src={`/api/goservices/attachment/${request.fotoDriveId}/${request.fotoItemId}`}
+                    alt="Foto de la solicitud"
+                    className="max-h-[70vh] w-full object-contain"
+                  />
+                </DialogContent>
+              </Dialog>
+            )}
+            {tieneDocumento && (
+              <a
+                href={`/api/goservices/attachment/${request.documentoDriveId}/${request.documentoItemId}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-2.5 rounded-xl border border-border py-1.5 pr-3 pl-1.5 transition-colors hover:bg-muted"
+              >
+                <span className="flex size-10 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                  <FileText className="size-4" />
+                </span>
+                <span className="flex flex-col">
+                  <span className="text-sm font-semibold text-foreground">Documento adjunto</span>
+                  <span className="text-xs font-medium text-[#036E6C]">Ver documento</span>
+                </span>
+              </a>
+            )}
+          </div>
+        </Seccion>
+      )}
+
+      {showComments && (
+        <div className="overflow-hidden rounded-xl border border-border">
+          <GoservicesCommentThread requestId={request.id} canComment={mode.kind !== "readonly"} />
+        </div>
+      )}
     </div>
   );
 }

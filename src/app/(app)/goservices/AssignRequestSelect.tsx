@@ -48,7 +48,7 @@ export function AssignRequestSelect({
         onValueChange={(value) => value && onChange(value)}
         disabled={isPending}
       >
-        <SelectTrigger className="w-56">
+        <SelectTrigger className="w-full">
           <SelectValue>
             {(value: string) => (value === UNASSIGNED_VALUE ? "Sin asignar" : (nameById.get(value) ?? value))}
           </SelectValue>
