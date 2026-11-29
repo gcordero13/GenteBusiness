@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { PdfStamperToolClient } from "./PdfStamperToolClient";
-import { SealsManager } from "./SealsManager";
+import { SellosWorkspace } from "./SellosWorkspace";
+import { listSealHolders } from "./asignaciones";
 
 export interface SealWithUrl {
   id: string;
@@ -22,7 +22,10 @@ export default async function DocumentStampsPage() {
   const { data: flagsRows } = await supabase.rpc("get_my_module_permissions", {
     p_module_key: "document_stamps",
   });
-  if (!flagsRows?.[0]?.can_add) {
+  // can_add = uses the seals assigned to them; can_manage = uploads seals
+  // and assigns them to people (sees all of them).
+  const manages = Boolean(flagsRows?.[0]?.can_manage);
+  if (!flagsRows?.[0]?.can_add && !manages) {
     redirect("/");
   }
 
@@ -69,18 +72,26 @@ export default async function DocumentStampsPage() {
     }),
   );
 
+  const holders = manages ? await listSealHolders() : [];
+
   return (
-    <div className="mx-auto max-w-7xl space-y-6 p-6">
-      <h1 className="text-xl font-semibold">Sellos y Firmas</h1>
-      <p className="text-sm text-muted-foreground">
-        Carga un PDF, agrégale sellos, firmas o texto, y descárgalo. El documento nunca se sube a
-        la plataforma — solo se procesa en tu navegador.
-      </p>
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
-        <PdfStamperToolClient seals={sealsWithUrls} signatures={signaturesWithUrls} />
-        <div className="lg:sticky lg:top-6">
-          <SealsManager companies={companies ?? []} seals={sealsWithUrls} />
-        </div>
+    <div className="min-h-full bg-gradient-to-b from-[#04B1AF]/[0.06] via-transparent to-transparent">
+      <div className="w-full min-w-0 space-y-4 p-4 sm:p-6">
+        <header className="space-y-0.5">
+          <p className="text-xs font-semibold tracking-wider text-[#036E6C] uppercase">Documentos</p>
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">Sellos y firmas</h1>
+          <p className="text-sm text-muted-foreground">
+            Carga un PDF, agrégale sellos, tu firma o texto, y descárgalo. El documento nunca se sube a la plataforma: se
+            procesa en tu navegador.
+          </p>
+        </header>
+        <SellosWorkspace
+          manages={manages}
+          companies={companies ?? []}
+          seals={sealsWithUrls}
+          signatures={signaturesWithUrls}
+          holders={holders}
+        />
       </div>
     </div>
   );

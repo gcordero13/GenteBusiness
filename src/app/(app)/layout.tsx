@@ -49,7 +49,7 @@ export default async function AppLayout({
       canManageDepartments={Boolean(permissions.get("departments")?.can_manage)}
       canManageActivities={Boolean(permissions.get("activities")?.can_manage)}
       canManageSettings={Boolean(permissions.get("settings")?.can_manage)}
-      canUseDocumentStamps={Boolean(permissions.get("document_stamps")?.can_add)}
+      canUseDocumentStamps={Boolean(permissions.get("document_stamps")?.can_add || permissions.get("document_stamps")?.can_manage)}
       canViewMaintenance={Boolean(permissions.get("maintenance")?.can_view)}
       canViewSolicitudesVacaciones={Boolean(permissions.get("solicitudes_vacaciones")?.can_view)}
       canManageAttendanceDevices={Boolean(permissions.get("attendance_devices")?.can_manage)}
