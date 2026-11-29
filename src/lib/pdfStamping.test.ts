@@ -4,6 +4,7 @@ import {
   computeInitialSignatureSize,
   computeInitialStampSize,
   computePdfDrawRect,
+  resizeKeepingAspect,
 } from "./pdfStamping";
 
 describe("computeInitialStampSize", () => {
@@ -54,5 +55,31 @@ describe("computePdfDrawRect", () => {
     expect(result.height).toBe(50); // 100 * 0.5
     // y = pageHeight - (item.y + item.h) * scaleY = 400 - (50 + 100) * 0.5 = 400 - 75 = 325
     expect(result.y).toBe(325);
+  });
+});
+
+describe("resizeKeepingAspect", () => {
+  it("keeps the original proportion whichever way the corner is dragged", () => {
+    for (const [dx, dy] of [
+      [50, 0],
+      [0, 80],
+      [120, -30],
+      [-40, 10],
+      [-150, -90],
+    ]) {
+      const { w, h } = resizeKeepingAspect(200, 100, dx, dy);
+      expect(w / h).toBeCloseTo(2, 10);
+    }
+  });
+
+  it("follows the direction that moved more", () => {
+    expect(resizeKeepingAspect(200, 100, 100, 10)).toEqual({ w: 300, h: 150 });
+    expect(resizeKeepingAspect(200, 100, 0, 50)).toEqual({ w: 300, h: 150 });
+  });
+
+  it("never makes the smaller side less than the minimum", () => {
+    const { w, h } = resizeKeepingAspect(200, 100, -500, -500);
+    expect(h).toBe(20);
+    expect(w).toBe(40);
   });
 });

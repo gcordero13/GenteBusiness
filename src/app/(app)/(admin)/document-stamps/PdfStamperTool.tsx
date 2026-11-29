@@ -12,6 +12,7 @@ import {
   computeInitialSignatureSize,
   computeInitialStampSize,
   computePdfDrawRect,
+  resizeKeepingAspect,
 } from "@/lib/pdfStamping";
 import type { SealWithUrl, SignatureWithUrl } from "./page";
 
@@ -249,8 +250,8 @@ export function PdfStamperTool({
       const { id, startX, startY, origW, origH } = resizeRef.current;
       const dx = e.clientX - startX;
       const dy = e.clientY - startY;
-      const w = Math.max(20, origW + dx);
-      const h = Math.max(20, origH + dy);
+      // Keeps the proportion: a seal can't be stretched more on one side.
+      const { w, h } = resizeKeepingAspect(origW, origH, dx, dy);
       setItems((prev) => ({
         ...prev,
         [currentPage]: (prev[currentPage] ?? []).map((i) => (i.id === id ? { ...i, w, h } : i)),

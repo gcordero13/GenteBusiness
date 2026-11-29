@@ -62,3 +62,29 @@ export function computePdfDrawRect(
     height: item.h * scaleY,
   };
 }
+
+/**
+ * New size of a seal, signature or text while dragging its corner: it keeps
+ * the original proportion, so it can never come out stretched wider than
+ * tall or the other way round (asked by the user 2026-11-29). The drag
+ * follows whichever direction moved more; the smaller side never goes
+ * under `minimo` px.
+ */
+export function resizeKeepingAspect(
+  origW: number,
+  origH: number,
+  dx: number,
+  dy: number,
+  minimo = 20,
+): { w: number; h: number } {
+  if (origW <= 0 || origH <= 0) return { w: Math.max(minimo, origW), h: Math.max(minimo, origH) };
+  const ratio = origW / origH;
+  // How much each axis asks to grow, as a scale of the original size.
+  const escalaX = (origW + dx) / origW;
+  const escalaY = (origH + dy) / origH;
+  let escala = Math.abs(escalaX - 1) >= Math.abs(escalaY - 1) ? escalaX : escalaY;
+  const escalaMinima = minimo / Math.min(origW, origH);
+  escala = Math.max(escala, escalaMinima);
+  const w = origW * escala;
+  return { w, h: w / ratio };
+}
