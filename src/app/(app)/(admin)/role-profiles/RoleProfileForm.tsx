@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Pencil } from "lucide-react";
+import { Copy, Pencil } from "lucide-react";
+import { mostrarGuardado } from "@/components/Guardado";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -57,15 +58,22 @@ function emptyPermissions(modules: Module[]): Record<string, ModulePermissionInp
   );
 }
 
+// "duplicate" (asked by the user 2026-11-29): the same form pre-filled with
+// another profile's permissions and "Copia de …" as name; saving creates a
+// new profile and leaves the original untouched.
 export function RoleProfileForm({
   modules,
   initial,
+  mode = initial ? "edit" : "create",
 }: {
   modules: Module[];
   initial?: RoleProfileInput;
+  mode?: "create" | "edit" | "duplicate";
 }) {
+  const isDuplicate = mode === "duplicate";
+  const nombreInicial = isDuplicate ? `Copia de ${initial?.name ?? ""}`.trim() : (initial?.name ?? "");
   const [open, setOpen] = useState(false);
-  const [name, setName] = useState(initial?.name ?? "");
+  const [name, setName] = useState(nombreInicial);
   const [permissions, setPermissions] = useState<Record<string, ModulePermissionInput>>(() => {
     const base = emptyPermissions(modules);
     for (const p of initial?.permissions ?? []) {
@@ -80,27 +88,47 @@ export function RoleProfileForm({
     setPermissions((prev) => ({ ...prev, [moduleId]: { ...prev[moduleId], [key]: value } }));
   }
 
+  // A whole module on or off at once ("Todo").
+  function toggleModule(moduleId: string, value: boolean) {
+    setPermissions((prev) => ({
+      ...prev,
+      [moduleId]: Object.fromEntries(
+        Object.entries(prev[moduleId]).map(([k, v]) => [k, k === "module_id" ? v : value]),
+      ) as unknown as ModulePermissionInput,
+    }));
+  }
+
   function submit() {
     startTransition(async () => {
       const result = await saveRoleProfile({
-        id: initial?.id,
-        name,
+        id: isDuplicate ? undefined : initial?.id,
+        name: name.trim(),
         permissions: Object.values(permissions),
       });
       setError(result.error ?? null);
       if (!result.error) {
-        if (!initial) setName("");
+        if (mode === "create") setName("");
+        if (isDuplicate) setName(nombreInicial);
         setOpen(false);
+        mostrarGuardado(isDuplicate ? "Perfil duplicado" : "Perfil guardado");
       }
     });
   }
+
+  const conAcceso = Object.values(permissions).filter((p) =>
+    PERMISSION_COLUMNS.some((c) => p[c.key]),
+  ).length;
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger
         render={
-          initial ? (
-            <Button variant="ghost" size="icon-sm" title="Editar">
+          isDuplicate ? (
+            <Button variant="ghost" size="icon-sm" title="Duplicar" aria-label={`Duplicar ${initial?.name ?? ""}`}>
+              <Copy className="size-4" />
+            </Button>
+          ) : initial ? (
+            <Button variant="ghost" size="icon-sm" title="Editar" aria-label={`Editar ${initial.name}`}>
               <Pencil className="size-4" />
             </Button>
           ) : (
@@ -110,7 +138,14 @@ export function RoleProfileForm({
       />
       <DialogContent className="sm:max-w-2xl max-h-[85vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{initial ? "Editar perfil de rol" : "Nuevo perfil de rol"}</DialogTitle>
+          <DialogTitle>
+            {isDuplicate ? `Duplicar "${initial?.name}"` : initial ? "Editar perfil de rol" : "Nuevo perfil de rol"}
+          </DialogTitle>
+          {isDuplicate && (
+            <p className="text-sm text-muted-foreground">
+              Ya trae los mismos permisos. Cambia el nombre y ajusta lo que sea distinto; el perfil original no cambia.
+            </p>
+          )}
         </DialogHeader>
         {error && <p className="text-sm text-red-600">{error}</p>}
         <div className="space-y-1">
@@ -122,6 +157,7 @@ export function RoleProfileForm({
             <TableHeader>
               <TableRow>
                 <TableHead>Módulo</TableHead>
+                <TableHead className="text-center">Todo</TableHead>
                 {PERMISSION_COLUMNS.map((col) => (
                   <TableHead key={col.key} className="text-center">
                     {col.label}
@@ -133,6 +169,14 @@ export function RoleProfileForm({
               {modules.map((m) => (
                 <TableRow key={m.id}>
                   <TableCell className="font-medium">{m.label}</TableCell>
+                  <TableCell className="text-center">
+                    <input
+                      type="checkbox"
+                      aria-label={`Todos los permisos de ${m.label}`}
+                      checked={PERMISSION_COLUMNS.every((col) => permissions[m.id]?.[col.key])}
+                      onChange={(e) => toggleModule(m.id, e.target.checked)}
+                    />
+                  </TableCell>
                   {PERMISSION_COLUMNS.map((col) => (
                     <TableCell key={col.key} className="text-center">
                       <input
@@ -148,8 +192,11 @@ export function RoleProfileForm({
           </Table>
         </div>
         <DialogFooter>
-          <Button onClick={submit} disabled={isPending || !name}>
-            Guardar
+          <span className="mr-auto self-center text-xs text-muted-foreground">
+            Acceso a {conAcceso} de {modules.length} módulos
+          </span>
+          <Button onClick={submit} disabled={isPending || !name.trim()}>
+            {isDuplicate ? "Crear copia" : "Guardar"}
           </Button>
         </DialogFooter>
       </DialogContent>

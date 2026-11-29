@@ -79,10 +79,30 @@ export default async function RoleProfilesPage() {
         <TableBody>
           {(profiles ?? []).map((profile) => (
             <TableRow key={profile.id}>
-              <TableCell className="font-medium">{profile.name}</TableCell>
+              <TableCell>
+                <span className="block font-medium">{profile.name}</span>
+                <span className="block text-xs text-muted-foreground">
+                  Acceso a{" "}
+                  {
+                    ((profile.role_profile_permissions ?? []) as Record<string, unknown>[]).filter((p) =>
+                      Object.entries(p).some(([k, v]) => k.startsWith("can_") && v === true),
+                    ).length
+                  }{" "}
+                  módulos
+                </span>
+              </TableCell>
               <TableCell>
                 <div className="flex flex-wrap justify-end gap-2">
                   <RoleProfileForm
+                    modules={modules ?? []}
+                    initial={{
+                      id: profile.id,
+                      name: profile.name,
+                      permissions: (profile.role_profile_permissions ?? []) as never,
+                    }}
+                  />
+                  <RoleProfileForm
+                    mode="duplicate"
                     modules={modules ?? []}
                     initial={{
                       id: profile.id,
