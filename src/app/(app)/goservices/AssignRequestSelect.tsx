@@ -10,6 +10,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { assignGoservicesRequest } from "../solicitudes/goservices/actions";
+import { mostrarGuardado } from "@/components/Guardado";
 
 const UNASSIGNED_VALUE = "__unassigned__";
 
@@ -35,6 +36,7 @@ export function AssignRequestSelect({
         setError(result.error);
         return;
       }
+      mostrarGuardado("Asignado");
       router.refresh();
     });
   }

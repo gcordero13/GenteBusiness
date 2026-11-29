@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { updateGoservicesRequestStatus, addGoservicesComment } from "../actions";
 import { STATUS_LABELS, type GoservicesStatus } from "@/lib/goservicesStatus";
 import { GoservicesStatusBadge } from "../GoservicesStatusBadge";
+import { mostrarGuardado } from "@/components/Guardado";
 
 const ALLOWED_OPTIONS: Record<"mantenimiento" | "mensajeria", GoservicesStatus[]> = {
   mantenimiento: ["en_proceso", "en_espera", "finalizado_ejecutor"],
@@ -75,6 +76,7 @@ export function AssignedRequestStatusSelect({
       }
       setHoldOpen(false);
       setHoldReason("");
+      mostrarGuardado("Estatus actualizado");
       router.refresh();
     });
   }
@@ -88,6 +90,7 @@ export function AssignedRequestStatusSelect({
         return;
       }
       celebrateIfDone(next);
+      mostrarGuardado("Estatus actualizado");
       router.refresh();
     });
   }
@@ -101,6 +104,7 @@ export function AssignedRequestStatusSelect({
         return;
       }
       celebrateIfDone(next);
+      mostrarGuardado("Estatus actualizado");
       router.refresh();
     });
   }

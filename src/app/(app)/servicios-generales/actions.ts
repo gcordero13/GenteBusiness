@@ -3,10 +3,16 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { uploadSharePointPhoto } from "@/lib/sharepoint";
+import { uploadSharePointAttachment, uploadSharePointPhoto } from "@/lib/sharepoint";
 import { getBusinessToday } from "@/lib/contacts";
-import { STATUS_LABELS, VEHICLE_SERVICE_TYPE_LABELS, type MaintenanceCategoryKey, type VehicleServiceType } from "./categories";
-import { nextRecordFromCompleted } from "./recurrence";
+import {
+  STATUS_LABELS,
+  VEHICLE_SERVICE_TYPE_LABELS,
+  type MaintenanceCategoryKey,
+  type OdometerUnit,
+  type VehicleServiceType,
+} from "./categories";
+import { nextDueAfterService, nextRecordFromCompleted, type FrequencyUnit } from "./recurrence";
 
 interface ActionResult {
   error?: string;
@@ -41,6 +47,7 @@ export interface MaintenanceAssetRow {
   spec: string | null;
   licensePlate: string | null;
   currentMileage: number | null;
+  odometerUnit: OdometerUnit;
   departmentId: string | null;
   departmentName: string | null;
   assignedAppUserId: string | null;
@@ -59,6 +66,7 @@ function toAssetRow(
     spec: string | null;
     license_plate: string | null;
     current_mileage: number | null;
+    odometer_unit: string | null;
     department_id: string | null;
     departments: { name: string } | { name: string }[] | null;
     assigned_app_user_id: string | null;
@@ -77,6 +85,7 @@ function toAssetRow(
     spec: r.spec,
     licensePlate: r.license_plate,
     currentMileage: r.current_mileage,
+    odometerUnit: r.odometer_unit === "mi" ? "mi" : "km",
     departmentId: r.department_id,
     departmentName: dept?.name ?? null,
     assignedAppUserId: r.assigned_app_user_id,
@@ -88,7 +97,7 @@ function toAssetRow(
 }
 
 const ASSET_SELECT =
-  "id, category, name, brand, spec, license_plate, current_mileage, department_id, departments(name), assigned_app_user_id, photo_drive_id, photo_item_id, status";
+  "id, category, name, brand, spec, license_plate, current_mileage, odometer_unit, department_id, departments(name), assigned_app_user_id, photo_drive_id, photo_item_id, status";
 
 // general_maintenance_assets has two FKs into app_users (assigned_app_user_id
 // and created_by), which makes an embedded `app_users!assigned_app_user_id(email)`
@@ -147,6 +156,7 @@ export interface MaintenanceAssetInput {
   spec: string;
   licensePlate: string;
   currentMileage: number | null;
+  odometerUnit: OdometerUnit;
   departmentId: string;
   assignedAppUserId: string;
 }
@@ -165,6 +175,7 @@ export async function createMaintenanceAsset(input: MaintenanceAssetInput): Prom
     spec: input.spec.trim() || null,
     license_plate: input.licensePlate.trim() || null,
     current_mileage: input.currentMileage,
+    odometer_unit: input.odometerUnit === "mi" ? "mi" : "km",
     department_id: input.departmentId || null,
     assigned_app_user_id: input.assignedAppUserId || null,
     created_by: caller.id,
@@ -189,6 +200,7 @@ export async function updateMaintenanceAsset(id: string, input: MaintenanceAsset
       spec: input.spec.trim() || null,
       license_plate: input.licensePlate.trim() || null,
       current_mileage: input.currentMileage,
+      odometer_unit: input.odometerUnit === "mi" ? "mi" : "km",
       department_id: input.departmentId || null,
       assigned_app_user_id: input.assignedAppUserId || null,
     })
@@ -394,6 +406,10 @@ export interface MaintenanceRecordRow {
   status: "programado" | "completado" | "vencido" | "cancelado";
   assetId: string | null;
   assetName: string | null;
+  /** The vehicle's odometer unit (km when there's no asset). */
+  odometerUnit: OdometerUnit;
+  /** The recurring plan this belongs to, if any. */
+  plan: { interval: number; unit: FrequencyUnit; everyMileage: number | null; isActive: boolean } | null;
   vehicleServiceType: VehicleServiceType | null;
   mileageAtService: number | null;
   nextDueMileage: number | null;
@@ -401,6 +417,16 @@ export interface MaintenanceRecordRow {
   cost: number | null;
   vendorId: string | null;
   vendorName: string | null;
+  serviceDate: string | null;
+  completionNotes: string | null;
+  invoiceDriveId: string | null;
+  invoiceItemId: string | null;
+  invoiceFileName: string | null;
+}
+
+type Embedded<T> = T | T[] | null;
+function first<T>(v: Embedded<T>): T | null {
+  return Array.isArray(v) ? (v[0] ?? null) : v;
 }
 
 function toRecordRow(r: {
@@ -414,7 +440,13 @@ function toRecordRow(r: {
   scheduled_time: string | null;
   status: string;
   asset_id: string | null;
-  general_maintenance_assets: { name: string } | { name: string }[] | null;
+  general_maintenance_assets: Embedded<{ name: string; odometer_unit: string | null }>;
+  general_maintenance_series: Embedded<{
+    frequency_interval: number;
+    frequency_unit: string;
+    every_mileage: number | null;
+    is_active: boolean;
+  }>;
   vehicle_service_type: string | null;
   mileage_at_service: number | null;
   next_due_mileage: number | null;
@@ -422,9 +454,15 @@ function toRecordRow(r: {
   cost: number | null;
   vendor_id: string | null;
   general_maintenance_vendors: { name: string } | { name: string }[] | null;
+  service_date: string | null;
+  completion_notes: string | null;
+  invoice_drive_id: string | null;
+  invoice_item_id: string | null;
+  invoice_file_name: string | null;
 }): MaintenanceRecordRow {
   const dept = Array.isArray(r.departments) ? r.departments[0] : r.departments;
-  const asset = Array.isArray(r.general_maintenance_assets) ? r.general_maintenance_assets[0] : r.general_maintenance_assets;
+  const asset = first(r.general_maintenance_assets);
+  const series = first(r.general_maintenance_series);
   const vendor = Array.isArray(r.general_maintenance_vendors) ? r.general_maintenance_vendors[0] : r.general_maintenance_vendors;
   return {
     id: r.id,
@@ -438,6 +476,15 @@ function toRecordRow(r: {
     status: r.status as MaintenanceRecordRow["status"],
     assetId: r.asset_id,
     assetName: asset?.name ?? null,
+    odometerUnit: asset?.odometer_unit === "mi" ? "mi" : "km",
+    plan: series
+      ? {
+          interval: series.frequency_interval,
+          unit: series.frequency_unit as FrequencyUnit,
+          everyMileage: series.every_mileage,
+          isActive: series.is_active,
+        }
+      : null,
     vehicleServiceType: r.vehicle_service_type as VehicleServiceType | null,
     mileageAtService: r.mileage_at_service,
     nextDueMileage: r.next_due_mileage,
@@ -445,11 +492,16 @@ function toRecordRow(r: {
     cost: r.cost,
     vendorId: r.vendor_id,
     vendorName: vendor?.name ?? null,
+    serviceDate: r.service_date,
+    completionNotes: r.completion_notes,
+    invoiceDriveId: r.invoice_drive_id,
+    invoiceItemId: r.invoice_item_id,
+    invoiceFileName: r.invoice_file_name,
   };
 }
 
 const RECORD_SELECT =
-  "id, series_id, category, department_id, departments(name), description, scheduled_date, scheduled_time, status, asset_id, general_maintenance_assets(name), vehicle_service_type, mileage_at_service, next_due_mileage, next_due_date, cost, vendor_id, general_maintenance_vendors(name)";
+  "id, series_id, category, department_id, departments(name), description, scheduled_date, scheduled_time, status, asset_id, general_maintenance_assets(name, odometer_unit), general_maintenance_series(frequency_interval, frequency_unit, every_mileage, is_active), vehicle_service_type, mileage_at_service, next_due_mileage, next_due_date, cost, vendor_id, general_maintenance_vendors(name), service_date, completion_notes, invoice_drive_id, invoice_item_id, invoice_file_name";
 
 // Flips any overdue 'programado' record to 'vencido' before reading, lazily
 // - same precedent as the existing IT maintenance module's 'expirado'
@@ -498,7 +550,7 @@ export interface CreateMaintenanceInput {
   description: string;
   scheduledDate: string;
   scheduledTime?: string;
-  recurring?: { interval: number; unit: "dias" | "semanas" | "meses" };
+  recurring?: { interval: number; unit: FrequencyUnit; everyMileage?: number };
   assetId?: string;
   vehicleServiceType?: VehicleServiceType;
   mileageAtService?: number;
@@ -529,6 +581,9 @@ export async function createMaintenanceRecord(input: CreateMaintenanceInput): Pr
         description: input.description.trim(),
         frequency_interval: input.recurring.interval,
         frequency_unit: input.recurring.unit,
+        every_mileage: input.category === "vehiculos" && input.recurring.everyMileage ? input.recurring.everyMileage : null,
+        vehicle_service_type: input.vehicleServiceType ?? null,
+        vendor_id: input.vendorId || null,
         asset_id: input.assetId || null,
         created_by: caller.id,
       })
@@ -576,10 +631,33 @@ async function bumpAssetMileage(assetId: string, mileage: number): Promise<void>
   }
 }
 
-export async function completeMaintenanceRecord(id: string): Promise<ActionResult> {
+export interface CompleteMaintenanceInput {
+  /** The day the work was actually done (YYYY-MM-DD). */
+  serviceDate: string;
+  cost?: number | null;
+  vendorId?: string | null;
+  /** Odometer reading, vehicles only, in the vehicle's own unit. */
+  mileage?: number | null;
+  notes?: string;
+  /** When there's no plan to work it out from (e.g. a battery's next change). */
+  nextDueMileage?: number | null;
+  nextDueDate?: string | null;
+}
+
+// Completing records what actually happened (date, cost, vendor, odometer,
+// notes) - approved with the user 2026-11-29; it used to be a single click
+// that stored nothing. For a plan, the next occurrence is counted from the
+// day the work was done, and a vehicle plan by mileage also gets the
+// mileage it's due at.
+export async function completeMaintenanceRecord(id: string, input: CompleteMaintenanceInput): Promise<ActionResult> {
   if (!(await callerCanManage())) return { error: "No autorizado" };
   const caller = await callerIdentity();
   if (!caller) return { error: "No autorizado" };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.serviceDate ?? "")) return { error: "Indica la fecha en que se hizo" };
+  if (input.cost != null && (Number.isNaN(input.cost) || input.cost < 0)) return { error: "El costo no es válido" };
+  if (input.mileage != null && (!Number.isInteger(input.mileage) || input.mileage < 0)) {
+    return { error: "La lectura del odómetro no es válida" };
+  }
 
   const admin = createAdminClient();
   const { data: record } = await admin
@@ -594,24 +672,112 @@ export async function completeMaintenanceRecord(id: string): Promise<ActionResul
     return { error: "Este registro ya está cerrado" };
   }
 
+  const { data: series } = record.series_id
+    ? await admin
+        .from("general_maintenance_series")
+        .select("id, is_active, frequency_interval, frequency_unit, every_mileage")
+        .eq("id", record.series_id)
+        .maybeSingle()
+    : { data: null };
+
+  const mileage = record.category === "vehiculos" ? (input.mileage ?? null) : null;
+  const vendorId = input.vendorId === undefined ? record.vendor_id : input.vendorId || null;
+  const planDue = series ? nextDueAfterService(series, input.serviceDate, mileage) : null;
+
   const { error } = await admin
     .from("general_maintenance_records")
-    .update({ status: "completado", completed_at: new Date().toISOString(), completed_by: caller.id })
+    .update({
+      status: "completado",
+      completed_at: new Date().toISOString(),
+      completed_by: caller.id,
+      service_date: input.serviceDate,
+      cost: input.cost ?? null,
+      vendor_id: vendorId,
+      mileage_at_service: mileage,
+      completion_notes: input.notes?.trim() || null,
+      next_due_mileage: planDue ? planDue.nextDueMileage : (input.nextDueMileage ?? null),
+      next_due_date: planDue ? planDue.nextDueDate : input.nextDueDate || null,
+    })
     .eq("id", id);
   if (error) return { error: error.message };
 
-  if (record.series_id) {
-    const { data: series } = await admin
-      .from("general_maintenance_series")
-      .select("id, is_active, frequency_interval, frequency_unit")
-      .eq("id", record.series_id)
-      .maybeSingle();
-    if (series?.is_active) {
-      await admin.from("general_maintenance_records").insert(nextRecordFromCompleted(record, series, caller.id));
-    }
+  if (record.asset_id && mileage != null) {
+    await bumpAssetMileage(record.asset_id, mileage);
+  }
+
+  if (series?.is_active) {
+    await admin
+      .from("general_maintenance_records")
+      .insert(nextRecordFromCompleted({ ...record, vendor_id: vendorId }, series, caller.id, input.serviceDate, mileage));
   }
 
   revalidatePath("/servicios-generales");
+  revalidatePath("/servicios-generales/vehiculos");
+  return {};
+}
+
+// The invoice or a photo of the finished job, on SharePoint like the rest
+// of the module's files.
+export async function attachMaintenanceInvoice(id: string, file: File): Promise<ActionResult> {
+  if (!(await callerCanManage())) return { error: "No autorizado" };
+  if (!file || file.size === 0) return { error: "Selecciona un archivo" };
+
+  const uploadResult = await uploadSharePointAttachment(file);
+  if (uploadResult.error) return { error: uploadResult.error };
+
+  const admin = createAdminClient();
+  const { error } = await admin
+    .from("general_maintenance_records")
+    .update({
+      invoice_drive_id: uploadResult.driveId,
+      invoice_item_id: uploadResult.itemId,
+      invoice_file_name: file.name,
+    })
+    .eq("id", id);
+  if (error) return { error: error.message };
+
+  revalidatePath("/servicios-generales");
+  revalidatePath("/servicios-generales/vehiculos");
+  return {};
+}
+
+// Whether this vehicle's odometer reads km or millas. Only the label
+// changes: the numbers are what the dashboard shows, so nothing is converted.
+export async function setAssetOdometerUnit(assetId: string, unit: OdometerUnit): Promise<ActionResult> {
+  if (!(await callerCanManage())) return { error: "No autorizado" };
+  if (unit !== "km" && unit !== "mi") return { error: "Unidad no válida" };
+
+  const admin = createAdminClient();
+  const { error } = await admin
+    .from("general_maintenance_assets")
+    .update({ odometer_unit: unit })
+    .eq("id", assetId)
+    .eq("category", "vehiculos");
+  if (error) return { error: error.message };
+
+  revalidatePath("/servicios-generales");
+  revalidatePath("/servicios-generales/vehiculos");
+  revalidatePath("/servicios-generales/activos");
+  return {};
+}
+
+// "Anotar lectura": the odometer as read today - also lower than before, to
+// correct a typo.
+export async function updateAssetMileage(assetId: string, mileage: number): Promise<ActionResult> {
+  if (!(await callerCanManage())) return { error: "No autorizado" };
+  if (!Number.isInteger(mileage) || mileage < 0) return { error: "La lectura no es válida" };
+
+  const admin = createAdminClient();
+  const { error } = await admin
+    .from("general_maintenance_assets")
+    .update({ current_mileage: mileage })
+    .eq("id", assetId)
+    .eq("category", "vehiculos");
+  if (error) return { error: error.message };
+
+  revalidatePath("/servicios-generales");
+  revalidatePath("/servicios-generales/vehiculos");
+  revalidatePath("/servicios-generales/activos");
   return {};
 }
 
@@ -692,7 +858,7 @@ export async function exportServiciosGeneralesCsv(): Promise<ActionResult & { cs
       "departamento",
       "descripcion",
       "tipo_de_chequeo",
-      "kilometraje",
+      "odometro",
       "proximo_cambio",
       "monto",
       "proveedor",
@@ -709,8 +875,8 @@ export async function exportServiciosGeneralesCsv(): Promise<ActionResult & { cs
         r.departmentName ?? "",
         r.description,
         r.vehicleServiceType ? VEHICLE_SERVICE_TYPE_LABELS[r.vehicleServiceType] : "",
-        r.mileageAtService?.toString() ?? "",
-        r.nextDueMileage != null ? `${r.nextDueMileage} mi` : (r.nextDueDate ?? ""),
+        r.mileageAtService != null ? `${r.mileageAtService} ${r.odometerUnit}` : "",
+        r.nextDueMileage != null ? `${r.nextDueMileage} ${r.odometerUnit}` : (r.nextDueDate ?? ""),
         r.cost?.toString() ?? "",
         r.vendorName ?? "",
         STATUS_LABELS[r.status] ?? r.status,

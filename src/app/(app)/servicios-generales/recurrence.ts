@@ -12,6 +12,30 @@ export function nextOccurrenceDate(fromIso: string, interval: number, unit: Freq
   return date.toISOString().slice(0, 10);
 }
 
+export interface PlanFrequency {
+  frequency_interval: number;
+  frequency_unit: FrequencyUnit;
+  /** Also repeat every this many km/mi ("lo que llegue primero"); null = by time only. */
+  every_mileage: number | null;
+}
+
+/**
+ * When the job is due again after being done on `serviceDate`: by time,
+ * from the plan's frequency, and - for a vehicle plan that also repeats by
+ * mileage, when the odometer was read - at `mileage + every_mileage`.
+ * Whichever comes first.
+ */
+export function nextDueAfterService(
+  plan: PlanFrequency,
+  serviceDate: string,
+  mileage: number | null,
+): { nextDueDate: string; nextDueMileage: number | null } {
+  return {
+    nextDueDate: nextOccurrenceDate(serviceDate, plan.frequency_interval, plan.frequency_unit),
+    nextDueMileage: plan.every_mileage && mileage != null ? mileage + plan.every_mileage : null,
+  };
+}
+
 export interface CompletedRecord {
   category: string;
   department_id: string | null;
@@ -25,25 +49,30 @@ export interface CompletedRecord {
 
 /**
  * The row to insert for the plan's next occurrence. It keeps what describes
- * the job (type of vehicle check, usual vendor, time of day) - before, the
- * next oil change came out as a generic maintenance - but not what belongs
- * to one visit (mileage, cost, the next due mileage/date).
+ * the job (type of vehicle check, usual vendor, time of day), but not what
+ * belongs to one visit (cost, notes). It's counted from the day the work
+ * was actually done (`serviceDate`), so a job done late doesn't come back
+ * early; and it carries the mileage it's due at, when the plan has one.
  */
 export function nextRecordFromCompleted(
   record: CompletedRecord,
-  series: { id: string; frequency_interval: number; frequency_unit: FrequencyUnit },
+  series: { id: string } & PlanFrequency,
   createdBy: string,
+  serviceDate: string = record.scheduled_date,
+  mileage: number | null = null,
 ) {
+  const { nextDueDate, nextDueMileage } = nextDueAfterService(series, serviceDate, mileage);
   return {
     series_id: series.id,
     category: record.category,
     department_id: record.department_id,
     description: record.description,
-    scheduled_date: nextOccurrenceDate(record.scheduled_date, series.frequency_interval, series.frequency_unit),
+    scheduled_date: nextDueDate,
     scheduled_time: record.scheduled_time,
     asset_id: record.asset_id,
     vehicle_service_type: record.vehicle_service_type,
     vendor_id: record.vendor_id,
+    next_due_mileage: nextDueMileage,
     created_by: createdBy,
   };
 }

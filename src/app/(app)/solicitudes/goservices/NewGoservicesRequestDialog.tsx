@@ -21,6 +21,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { createGoservicesRequest } from "./actions";
+import { mostrarGuardado } from "@/components/Guardado";
 
 type RequestType = "mantenimiento" | "mensajeria";
 type Categoria = "cerrajeria" | "mobiliario" | "instalaciones_electricas" | "plomeria" | "infraestructura";
@@ -134,6 +135,7 @@ export function NewGoservicesRequestDialog() {
       }
       resetForm();
       setOpen(false);
+      mostrarGuardado("Solicitud enviada");
       router.refresh();
     });
   }

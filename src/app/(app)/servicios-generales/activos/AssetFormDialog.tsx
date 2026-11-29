@@ -28,6 +28,7 @@ import {
   type MaintenanceAssetRow,
   type AssignableAppUser,
 } from "../actions";
+import { mostrarGuardado } from "@/components/Guardado";
 
 const EMPTY: MaintenanceAssetInput = {
   category: MAINTENANCE_CATEGORIES[0].key,
@@ -36,6 +37,7 @@ const EMPTY: MaintenanceAssetInput = {
   spec: "",
   licensePlate: "",
   currentMileage: null,
+  odometerUnit: "km",
   departmentId: "",
   assignedAppUserId: "",
 };
@@ -62,6 +64,7 @@ export function AssetFormDialog({
           spec: asset.spec ?? "",
           licensePlate: asset.licensePlate ?? "",
           currentMileage: asset.currentMileage,
+          odometerUnit: asset.odometerUnit,
           departmentId: asset.departmentId ?? "",
           assignedAppUserId: asset.assignedAppUserId ?? "",
         }
@@ -82,6 +85,7 @@ export function AssetFormDialog({
       }
       setOpen(false);
       if (!asset) setForm(EMPTY);
+      mostrarGuardado("Activo guardado");
       router.refresh();
     });
   }
@@ -164,13 +168,33 @@ export function AssetFormDialog({
                 />
               </div>
               <div className="space-y-1">
-                <label className="block text-xs font-semibold text-muted-foreground">Kilometraje actual</label>
+                <label className="block text-xs font-semibold text-muted-foreground">
+                  Odómetro actual ({form.odometerUnit})
+                </label>
                 <Input
                   type="number"
                   min={0}
                   value={form.currentMileage ?? ""}
                   onChange={(e) => setForm({ ...form, currentMileage: e.target.value ? Number(e.target.value) : null })}
                 />
+              </div>
+              <div className="col-span-2 space-y-1">
+                <span className="block text-xs font-semibold text-muted-foreground">Unidad del odómetro</span>
+                <div role="group" aria-label="Unidad del odómetro" className="flex w-fit gap-0.5 rounded-lg bg-muted p-0.5">
+                  {(["km", "mi"] as const).map((u) => (
+                    <button
+                      key={u}
+                      type="button"
+                      aria-pressed={form.odometerUnit === u}
+                      onClick={() => setForm({ ...form, odometerUnit: u })}
+                      className={`h-8 rounded-md px-3 text-xs font-semibold transition-colors ${
+                        form.odometerUnit === u ? "bg-[#036E6C] text-white shadow-sm" : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {u === "km" ? "Kilómetros" : "Millas"}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           )}

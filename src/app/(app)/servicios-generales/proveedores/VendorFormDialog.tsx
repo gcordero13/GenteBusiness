@@ -14,6 +14,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { createMaintenanceVendor, updateMaintenanceVendor, type MaintenanceVendorInput, type MaintenanceVendorRow } from "../actions";
+import { mostrarGuardado } from "@/components/Guardado";
 
 const EMPTY: MaintenanceVendorInput = { name: "", phone: "", notes: "" };
 
@@ -36,6 +37,7 @@ export function VendorFormDialog({ vendor }: { vendor?: MaintenanceVendorRow }) 
       }
       setOpen(false);
       if (!vendor) setForm(EMPTY);
+      mostrarGuardado("Proveedor guardado");
       router.refresh();
     });
   }

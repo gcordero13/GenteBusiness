@@ -163,3 +163,51 @@
     animation: none;
   }
 }
+/* "Guardado" micro-interaction (asked by the user 2026-11-29): the pill
+   pops in and the check draws itself. */
+@keyframes guardado-entra {
+  0% { opacity: 0; transform: translateY(12px) scale(0.92); }
+  60% { opacity: 1; transform: translateY(-2px) scale(1.03); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes guardado-sale {
+  to { opacity: 0; transform: translateY(8px) scale(0.96); }
+}
+
+@keyframes guardado-circulo {
+  0% { transform: scale(0); }
+  70% { transform: scale(1.15); }
+  100% { transform: scale(1); }
+}
+
+@keyframes guardado-trazo {
+  to { stroke-dashoffset: 0; }
+}
+
+.guardado-pastilla {
+  animation: guardado-entra 0.32s ease-out, guardado-sale 0.25s ease-in 1.45s forwards;
+}
+
+.guardado-circulo {
+  transform-origin: center;
+  transform-box: fill-box;
+  animation: guardado-circulo 0.35s ease-out;
+}
+
+.guardado-trazo {
+  stroke-dasharray: 16;
+  stroke-dashoffset: 16;
+  animation: guardado-trazo 0.35s 0.18s ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .guardado-pastilla,
+  .guardado-circulo {
+    animation: none;
+  }
+  .guardado-trazo {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+}

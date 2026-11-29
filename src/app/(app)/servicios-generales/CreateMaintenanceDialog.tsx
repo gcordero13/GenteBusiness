@@ -29,6 +29,7 @@ import {
   type VehicleServiceType,
 } from "./categories";
 import { createMaintenanceRecord, type MaintenanceAssetRow, type MaintenanceVendorRow } from "./actions";
+import { mostrarGuardado } from "@/components/Guardado";
 
 type FrequencyUnit = "dias" | "semanas" | "meses";
 
@@ -79,6 +80,8 @@ export function CreateMaintenanceDialog({
   const [isRecurring, setIsRecurring] = useState(forcePlan);
   const [interval, setInterval] = useState(1);
   const [unit, setUnit] = useState<FrequencyUnit>("meses");
+  // Vehicle plans can also repeat by mileage ("cada 5,000 km o 6 meses").
+  const [everyMileage, setEveryMileage] = useState("");
   const [vehicleServiceType, setVehicleServiceType] = useState<VehicleServiceType>("aceite");
   const [mileageAtService, setMileageAtService] = useState("");
   const [nextDueMileage, setNextDueMileage] = useState("");
@@ -118,6 +121,7 @@ export function CreateMaintenanceDialog({
     setIsRecurring(forcePlan);
     setInterval(1);
     setUnit("meses");
+    setEveryMileage("");
     setVehicleServiceType("aceite");
     setMileageAtService("");
     setNextDueMileage("");
@@ -153,7 +157,9 @@ export function CreateMaintenanceDialog({
           description,
           scheduledDate,
           scheduledTime: scheduledTime || undefined,
-          recurring: isRecurring ? { interval, unit } : undefined,
+          recurring: isRecurring
+            ? { interval, unit, everyMileage: isVehicleCategory && everyMileage ? Number(everyMileage) : undefined }
+            : undefined,
           assetId: targetAssetId,
           vehicleServiceType: isVehicleCategory ? vehicleServiceType : undefined,
           mileageAtService: isVehicleCategory && showMileageFields && mileageAtService ? Number(mileageAtService) : undefined,
@@ -169,6 +175,7 @@ export function CreateMaintenanceDialog({
       }
       setOpen(false);
       reset();
+      mostrarGuardado("Mantenimiento guardado");
       router.refresh();
     });
   }
@@ -330,7 +337,9 @@ export function CreateMaintenanceDialog({
               {showMileageFields && (
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1">
-                    <label className="block text-xs font-semibold text-muted-foreground">Kilometraje actual</label>
+                    <label className="block text-xs font-semibold text-muted-foreground">
+                      Odómetro actual ({selectedAsset?.odometerUnit ?? "km"})
+                    </label>
                     <Input
                       type="number"
                       min={0}
@@ -340,7 +349,9 @@ export function CreateMaintenanceDialog({
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="block text-xs font-semibold text-muted-foreground">Próximo cambio (millas)</label>
+                    <label className="block text-xs font-semibold text-muted-foreground">
+                      Próximo cambio a los ({selectedAsset?.odometerUnit ?? "km"})
+                    </label>
                     <Input
                       type="number"
                       min={0}
@@ -412,6 +423,20 @@ export function CreateMaintenanceDialog({
                   </SelectContent>
                 </Select>
               </div>
+              {isVehicleCategory && (
+                <div className="col-span-2 space-y-1">
+                  <label className="block text-xs font-semibold text-muted-foreground">
+                    O cada ({selectedAsset?.odometerUnit ?? "km"}), lo que llegue primero
+                  </label>
+                  <Input
+                    type="number"
+                    min={1}
+                    value={everyMileage}
+                    onChange={(e) => setEveryMileage(e.target.value)}
+                    placeholder="Ej. 5000 (opcional)"
+                  />
+                </div>
+              )}
             </div>
           )}
         </div>

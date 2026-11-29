@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { updateMaintenanceAssetPhoto, type MaintenanceAssetRow } from "../actions";
+import { mostrarGuardado } from "@/components/Guardado";
 
 export function AssetPhotoUploadDialog({
   asset,
@@ -68,6 +69,7 @@ export function AssetPhotoUploadDialog({
     setPhotoFile(null);
     setPreviewUrl(null);
     onOpenChange(false);
+    mostrarGuardado("Foto guardada");
     router.refresh();
   }
 

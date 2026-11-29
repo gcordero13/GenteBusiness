@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { iniciales } from "@/lib/goservicesLista";
 import { listGoservicesComments, addGoservicesComment, type GoservicesCommentRow } from "./actions";
+import { mostrarGuardado } from "@/components/Guardado";
 
 function autor(c: GoservicesCommentRow): string {
   return c.authorName ?? c.authorEmail.split("@")[0];
@@ -58,6 +59,7 @@ export function GoservicesCommentThread({
         return;
       }
       setBody("");
+      mostrarGuardado("Comentario enviado");
       await refetch();
     });
   }

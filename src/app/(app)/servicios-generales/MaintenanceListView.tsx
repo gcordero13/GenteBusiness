@@ -4,27 +4,27 @@ import { useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Check, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { CATEGORY_BY_KEY, VEHICLE_SERVICE_TYPE_LABELS } from "./categories";
-import { completeMaintenanceRecord, cancelMaintenanceRecord, type MaintenanceRecordRow } from "./actions";
+import { CATEGORY_BY_KEY, VEHICLE_SERVICE_TYPE_LABELS, formatMileage } from "./categories";
+import { cancelMaintenanceRecord, type MaintenanceRecordRow } from "./actions";
+import { fechaConAnio, pesos } from "./agenda";
 
 export function MaintenanceListView({
   records,
   canManage,
   onSelectRecord,
+  onCompleteRecord,
 }: {
   records: MaintenanceRecordRow[];
   canManage: boolean;
   onSelectRecord: (record: MaintenanceRecordRow) => void;
+  onCompleteRecord: (record: MaintenanceRecordRow) => void;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
 
-  function complete(e: React.MouseEvent, id: string) {
+  function complete(e: React.MouseEvent, record: MaintenanceRecordRow) {
     e.stopPropagation();
-    startTransition(async () => {
-      await completeMaintenanceRecord(id);
-      router.refresh();
-    });
+    onCompleteRecord(record);
   }
 
   function cancel(e: React.MouseEvent, id: string) {
@@ -63,7 +63,7 @@ export function MaintenanceListView({
                 className="cursor-pointer border-b last:border-0 hover:bg-muted/50"
               >
                 <td className="py-2 pr-3 whitespace-nowrap">
-                  {r.scheduledDate}
+                  {fechaConAnio(r.serviceDate ?? r.scheduledDate)}
                   {r.scheduledTime && <span className="text-muted-foreground"> {r.scheduledTime.slice(0, 5)}</span>}
                 </td>
                 <td className="py-2 pr-3">
@@ -80,14 +80,14 @@ export function MaintenanceListView({
                   {r.vehicleServiceType && (
                     <p className="truncate text-xs text-muted-foreground">
                       {VEHICLE_SERVICE_TYPE_LABELS[r.vehicleServiceType]}
-                      {r.mileageAtService != null ? ` · ${r.mileageAtService.toLocaleString()} mi` : ""}
-                      {r.nextDueDate ? ` · Vence ${r.nextDueDate}` : ""}
+                      {r.mileageAtService != null ? ` · ${formatMileage(r.mileageAtService, r.odometerUnit)}` : ""}
+                      {r.nextDueDate ? ` · Vence ${fechaConAnio(r.nextDueDate)}` : ""}
                     </p>
                   )}
                 </td>
                 <td className="py-2 pr-3 text-muted-foreground">{r.departmentName ?? "—"}</td>
                 <td className="py-2 pr-3 whitespace-nowrap text-muted-foreground">
-                  {r.cost != null ? `$${r.cost.toFixed(2)}` : "—"}
+                  {r.cost != null ? pesos(r.cost) : "—"}
                   {r.vendorName && <span className="block text-xs">{r.vendorName}</span>}
                 </td>
                 <td className="py-2 pr-3">
@@ -119,7 +119,7 @@ export function MaintenanceListView({
                           size="icon-sm"
                           variant="outline"
                           disabled={isPending}
-                          onClick={(e) => complete(e, r.id)}
+                          onClick={(e) => complete(e, r)}
                           title="Marcar completado"
                         >
                           <Check className="size-3.5" />

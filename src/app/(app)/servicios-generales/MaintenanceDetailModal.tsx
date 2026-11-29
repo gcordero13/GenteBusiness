@@ -11,29 +11,24 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { CATEGORY_BY_KEY, STATUS_LABELS, VEHICLE_SERVICE_TYPE_LABELS } from "./categories";
-import { completeMaintenanceRecord, cancelMaintenanceRecord, type MaintenanceRecordRow } from "./actions";
+import { CATEGORY_BY_KEY, STATUS_LABELS, VEHICLE_SERVICE_TYPE_LABELS, formatMileage } from "./categories";
+import { cancelMaintenanceRecord, type MaintenanceRecordRow } from "./actions";
+import { fechaConAnio, frecuenciaTexto, horaCorta, pesos } from "./agenda";
 
 export function MaintenanceDetailModal({
   record,
   canManage,
   onClose,
+  onComplete,
 }: {
   record: MaintenanceRecordRow | null;
   canManage: boolean;
   onClose: () => void;
+  /** Opens the "Completar" dialog, which asks what was done. */
+  onComplete: (record: MaintenanceRecordRow) => void;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
-
-  function complete() {
-    if (!record) return;
-    startTransition(async () => {
-      await completeMaintenanceRecord(record.id);
-      onClose();
-      router.refresh();
-    });
-  }
 
   function cancel() {
     if (!record) return;
@@ -70,8 +65,8 @@ export function MaintenanceDetailModal({
             <div className="flex justify-between">
               <span className="text-muted-foreground">Fecha</span>
               <span className="font-medium text-foreground">
-                {record.scheduledDate}
-                {record.scheduledTime ? ` · ${record.scheduledTime.slice(0, 5)}` : ""}
+                {fechaConAnio(record.scheduledDate)}
+                {record.scheduledTime ? ` · ${horaCorta(record.scheduledTime)}` : ""}
               </span>
             </div>
             <div className="flex justify-between">
@@ -97,20 +92,20 @@ export function MaintenanceDetailModal({
                 </div>
                 {record.mileageAtService != null && (
                   <div className="flex justify-between">
-                    <span className="text-muted-foreground">Kilometraje</span>
-                    <span className="font-medium text-foreground">{record.mileageAtService.toLocaleString()} mi</span>
+                    <span className="text-muted-foreground">Odómetro</span>
+                    <span className="font-medium text-foreground">{formatMileage(record.mileageAtService, record.odometerUnit)}</span>
                   </div>
                 )}
                 {record.nextDueMileage != null && (
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">Próximo cambio</span>
-                    <span className="font-medium text-foreground">{record.nextDueMileage.toLocaleString()} mi</span>
+                    <span className="font-medium text-foreground">{formatMileage(record.nextDueMileage, record.odometerUnit)}</span>
                   </div>
                 )}
                 {record.nextDueDate && (
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">Próximo vencimiento</span>
-                    <span className="font-medium text-foreground">{record.nextDueDate}</span>
+                    <span className="font-medium text-foreground">{fechaConAnio(record.nextDueDate)}</span>
                   </div>
                 )}
               </div>
@@ -120,14 +115,39 @@ export function MaintenanceDetailModal({
               <div className="flex justify-between rounded-xl border p-2.5">
                 <span className="text-muted-foreground">Gasto</span>
                 <span className="font-medium text-foreground">
-                  {record.cost != null ? `$${record.cost.toFixed(2)}` : "—"}
+                  {record.cost != null ? pesos(record.cost) : "—"}
                   {record.vendorName ? ` · ${record.vendorName}` : ""}
                 </span>
               </div>
             )}
 
-            {record.seriesId && (
-              <p className="text-xs text-muted-foreground">Parte de un plan de mantenimiento recurrente.</p>
+            {record.status === "completado" && (record.serviceDate || record.completionNotes || record.invoiceDriveId) && (
+              <div className="space-y-1.5 rounded-xl border p-2.5">
+                {record.serviceDate && (
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Se hizo el</span>
+                    <span className="font-medium text-foreground">{fechaConAnio(record.serviceDate)}</span>
+                  </div>
+                )}
+                {record.completionNotes && <p className="whitespace-pre-wrap text-foreground">{record.completionNotes}</p>}
+                {record.invoiceDriveId && record.invoiceItemId && (
+                  <a
+                    href={`/api/servicios-generales/factura/${record.invoiceDriveId}/${record.invoiceItemId}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-block font-semibold text-[#036E6C] hover:underline"
+                  >
+                    Ver factura o foto{record.invoiceFileName ? ` (${record.invoiceFileName})` : ""}
+                  </a>
+                )}
+              </div>
+            )}
+
+            {record.plan && (
+              <p className="text-xs text-muted-foreground">
+                Plan: {frecuenciaTexto(record.plan, record.odometerUnit).toLowerCase()}
+                {record.plan.isActive ? "" : " (detenido)"}
+              </p>
             )}
           </div>
         )}
@@ -142,9 +162,13 @@ export function MaintenanceDetailModal({
               <X className="size-4" />
               Cancelar
             </Button>
-            <Button onClick={complete} disabled={isPending} className="flex-1 gap-2 bg-[#04B1AF] text-white hover:bg-[#04B1AF]/90">
+            <Button
+              onClick={() => record && onComplete(record)}
+              disabled={isPending}
+              className="flex-1 gap-2 bg-[#036E6C] text-white hover:bg-[#036E6C]/90"
+            >
               <Check className="size-4" />
-              Marcar completado
+              Completar
             </Button>
           </DialogFooter>
         )}

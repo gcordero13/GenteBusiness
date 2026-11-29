@@ -5,6 +5,8 @@ import { LogOut, Menu } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sidebar } from "./Sidebar";
 import { InstallAppBanner } from "./InstallAppBanner";
+import { PullToRefresh } from "@/components/PullToRefresh";
+import { GuardadoHost } from "@/components/Guardado";
 
 export function AppShell({
   children,
@@ -27,7 +29,7 @@ export function AppShell({
       >
         <Sidebar {...sidebarProps} onNavigate={() => setMobileOpen(false)} />
       </div>
-      <div className="flex flex-1 flex-col overflow-x-hidden overflow-y-auto">
+      <PullToRefresh className="flex flex-1 flex-col overflow-x-hidden overflow-y-auto">
         {/* Sticky so the menu toggle stays reachable on long pages, however
             far the content below it is scrolled (never "ends up under the
             content" with no way back to the sidebar on mobile). */}
@@ -48,7 +50,8 @@ export function AppShell({
         </header>
         <InstallAppBanner />
         <main className="min-w-0 flex-1">{children}</main>
-      </div>
+      </PullToRefresh>
+      <GuardadoHost />
     </div>
   );
 }

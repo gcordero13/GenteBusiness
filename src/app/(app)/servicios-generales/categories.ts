@@ -1,4 +1,4 @@
-import { Bug, Building2, Car, Fan, Wrench } from "lucide-react";
+import { Bug, Building2, Car, Droplet, Fan, Wrench, Zap } from "lucide-react";
 import type { ComponentType } from "react";
 
 // Fixed set, not admin-editable - a new category is a small code change
@@ -8,6 +8,8 @@ export type MaintenanceCategoryKey =
   | "aires_acondicionados"
   | "vehiculos"
   | "fumigacion"
+  | "plomeria"
+  | "electricidad"
   | "equipos_instalaciones"
   | "edificios_areas";
 
@@ -23,7 +25,7 @@ export interface MaintenanceCategoryMeta {
 export const MAINTENANCE_CATEGORIES: MaintenanceCategoryMeta[] = [
   {
     key: "aires_acondicionados",
-    label: "Aires Acondicionados",
+    label: "Aires acondicionados",
     example: "Lavado, limpieza y revisión",
     icon: Fan,
     dotClass: "bg-[#04B1AF]",
@@ -46,20 +48,36 @@ export const MAINTENANCE_CATEGORIES: MaintenanceCategoryMeta[] = [
     badgeClass: "bg-purple-50 text-purple-700",
   },
   {
-    key: "equipos_instalaciones",
-    label: "Equipos e Instalaciones",
-    example: "Eléctricos, computadoras, etc.",
-    icon: Wrench,
+    key: "plomeria",
+    label: "Plomería",
+    example: "Bombas, cisternas, baños y tuberías",
+    icon: Droplet,
+    dotClass: "bg-blue-600",
+    badgeClass: "bg-blue-50 text-blue-700",
+  },
+  {
+    key: "electricidad",
+    label: "Electricidad",
+    example: "Tableros, luminarias y tomacorrientes",
+    icon: Zap,
     dotClass: "bg-amber-500",
-    badgeClass: "bg-amber-50 text-amber-700",
+    badgeClass: "bg-amber-50 text-amber-800",
+  },
+  {
+    key: "equipos_instalaciones",
+    label: "Equipos",
+    example: "Planta eléctrica, computadoras y otros equipos",
+    icon: Wrench,
+    dotClass: "bg-slate-600",
+    badgeClass: "bg-slate-100 text-slate-700",
   },
   {
     key: "edificios_areas",
-    label: "Edificios y Áreas",
+    label: "Edificios y áreas",
     example: "Limpieza y mantenimiento general",
     icon: Building2,
-    dotClass: "bg-blue-500",
-    badgeClass: "bg-blue-50 text-blue-700",
+    dotClass: "bg-pink-600",
+    badgeClass: "bg-pink-50 text-pink-700",
   },
 ];
 
@@ -120,3 +138,14 @@ export const VEHICLE_SERVICE_TRIGGER: Record<VehicleServiceType, VehicleServiceT
   seguro: "fecha",
   otro: "ambos",
 };
+
+// Each vehicle reads its odometer in km or millas (both are used - confirmed
+// with the user), so every mileage is shown with its own vehicle's unit.
+export type OdometerUnit = "km" | "mi";
+
+export const ODOMETER_UNIT_LABELS: Record<OdometerUnit, string> = { km: "Kilómetros", mi: "Millas" };
+
+/** "84,350 km" / "57,900 mi". */
+export function formatMileage(value: number, unit: OdometerUnit | null | undefined): string {
+  return `${value.toLocaleString("en-US")} ${unit ?? "km"}`;
+}

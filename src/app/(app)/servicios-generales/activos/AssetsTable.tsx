@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Camera, ImageOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { CATEGORY_BY_KEY } from "../categories";
+import { CATEGORY_BY_KEY, formatMileage } from "../categories";
 import { setMaintenanceAssetStatus, type AssignableAppUser, type MaintenanceAssetRow } from "../actions";
 import { AssetFormDialog } from "./AssetFormDialog";
 import { AssetPhotoUploadDialog } from "./AssetPhotoUploadDialog";
@@ -84,7 +84,7 @@ export function AssetsTable({
                 </td>
                 <td className="py-2 pr-3 text-muted-foreground">
                   {a.category === "vehiculos"
-                    ? [a.licensePlate, a.currentMileage != null ? `${a.currentMileage.toLocaleString()} mi` : null]
+                    ? [a.licensePlate, a.currentMileage != null ? formatMileage(a.currentMileage, a.odometerUnit) : null]
                         .filter(Boolean)
                         .join(" · ") || "—"
                     : "—"}

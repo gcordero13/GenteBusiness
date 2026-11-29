@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import { STATUS_COLORS, STATUS_LABELS, type GoservicesStatus } from "@/lib/goservicesStatus";
 import { updateGoservicesRequestStatus } from "./actions";
 import type { GoservicesRequestRow } from "./actions";
+import { mostrarGuardado } from "@/components/Guardado";
 
 const COLUMN_ORDER = Object.keys(STATUS_LABELS) as GoservicesStatus[];
 
@@ -88,6 +89,7 @@ export function GoservicesBoardView({
       if (CELEBRATION_STATUSES.includes(target)) {
         party.confetti(anchor, { count: party.variation.range(30, 40) });
       }
+      mostrarGuardado("Estatus actualizado");
       router.refresh();
     });
   }
