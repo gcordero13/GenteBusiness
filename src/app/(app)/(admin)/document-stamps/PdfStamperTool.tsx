@@ -5,7 +5,17 @@ import * as pdfjsLib from "pdfjs-dist";
 import { PDFDocument } from "pdf-lib";
 import { Button } from "@/components/ui/button";
 import { StampPickerDialog } from "./StampPickerDialog";
-import { TextItemDialog, type TextItemResult } from "./TextItemDialog";
+import { PanelTexto } from "./PanelTexto";
+import {
+  ALTO_LINEA,
+  ESTILO_INICIAL,
+  RELLENO,
+  fuenteCss,
+  medirTexto,
+  tamanoAlRedimensionar,
+  textoAImagen,
+  type EstiloTexto,
+} from "./textoPdf";
 import { SignatureDialog } from "./SignatureDialog";
 import {
   clampPosition,
@@ -26,7 +36,10 @@ const ZOOM_STEP = 0.2;
 
 interface PageItem {
   id: string;
-  dataUrl: string;
+  /** Seal or signature image. */
+  dataUrl?: string;
+  /** Live text: its words and style (drawn as an image only on download). */
+  texto?: EstiloTexto;
   x: number;
   y: number;
   w: number;
@@ -63,7 +76,16 @@ export function PdfStamperTool({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dragRef = useRef<{ id: string; startX: number; startY: number; origX: number; origY: number } | null>(null);
-  const resizeRef = useRef<{ id: string; startX: number; startY: number; origW: number; origH: number } | null>(null);
+  const resizeRef = useRef<{
+    id: string;
+    startX: number;
+    startY: number;
+    origW: number;
+    origH: number;
+    origTamano?: number;
+  } | null>(null);
+  // The text being typed right on the page (double click).
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   async function renderPage(
     doc: pdfjsLib.PDFDocumentProxy,
@@ -131,13 +153,11 @@ export function PdfStamperTool({
     setItems((prev) => {
       const next: Record<number, PageItem[]> = {};
       for (const [pageNumStr, pageItems] of Object.entries(prev)) {
-        next[Number(pageNumStr)] = pageItems.map((i) => ({
-          ...i,
-          x: i.x * ratio,
-          y: i.y * ratio,
-          w: i.w * ratio,
-          h: i.h * ratio,
-        }));
+        next[Number(pageNumStr)] = pageItems.map((i) =>
+          i.texto
+            ? { ...i, x: i.x * ratio, y: i.y * ratio, ...medirTexto(i.texto, nextScale) }
+            : { ...i, x: i.x * ratio, y: i.y * ratio, w: i.w * ratio, h: i.h * ratio },
+        );
       }
       return next;
     });
@@ -188,24 +208,33 @@ export function PdfStamperTool({
     setStatus("Firma añadida. Arrástrala a la posición deseada.");
   }
 
-  function handleAddText({ dataUrl, width, height }: TextItemResult) {
-    const maxW = overlaySize.width * 0.5;
-    const w = Math.min(width, maxW);
-    const h = height * (w / width);
-    addItem({
-      id: `item_${nextId}`,
-      dataUrl,
-      x: (overlaySize.width - w) / 2,
-      y: (overlaySize.height - h) / 3,
-      w,
-      h,
-    });
+  // "Texto": a new live text in the page, ready to type on it.
+  function agregarTexto() {
+    const texto = { ...ESTILO_INICIAL };
+    const { w, h } = medirTexto(texto, scale);
+    const id = `item_${nextId}`;
+    addItem({ id, texto, x: (overlaySize.width - w) / 2, y: (overlaySize.height - h) / 3, w, h });
     setNextId((n) => n + 1);
-    setStatus("Texto añadido.");
+    setEditingId(id);
+    setStatus("Escribe el texto. Cambia su forma en el panel de la derecha.");
+  }
+
+  function actualizarTexto(id: string, cambio: Partial<EstiloTexto>) {
+    setItems((prev) => ({
+      ...prev,
+      [currentPage]: (prev[currentPage] ?? []).map((i) => {
+        if (i.id !== id || !i.texto) return i;
+        const texto = { ...i.texto, ...cambio };
+        const { w, h } = medirTexto(texto, scale);
+        const { x, y } = clampPosition(i.x, i.y, w, h, overlaySize.width, overlaySize.height);
+        return { ...i, texto, w, h, x, y };
+      }),
+    }));
   }
 
   function deleteSelected() {
     if (!selectedId) return;
+    setEditingId(null);
     setItems((prev) => ({
       ...prev,
       [currentPage]: (prev[currentPage] ?? []).filter((i) => i.id !== selectedId),
@@ -214,15 +243,24 @@ export function PdfStamperTool({
   }
 
   function onItemMouseDown(e: React.MouseEvent, item: PageItem) {
+    if (editingId === item.id) return; // typing: let the caret move
     e.preventDefault();
     setSelectedId(item.id);
+    if (editingId) setEditingId(null);
     dragRef.current = { id: item.id, startX: e.clientX, startY: e.clientY, origX: item.x, origY: item.y };
   }
 
   function onResizeMouseDown(e: React.MouseEvent, item: PageItem) {
     e.preventDefault();
     e.stopPropagation();
-    resizeRef.current = { id: item.id, startX: e.clientX, startY: e.clientY, origW: item.w, origH: item.h };
+    resizeRef.current = {
+      id: item.id,
+      startX: e.clientX,
+      startY: e.clientY,
+      origW: item.w,
+      origH: item.h,
+      origTamano: item.texto?.tamano,
+    };
   }
 
   function onOverlayMouseMove(e: React.MouseEvent) {
@@ -247,11 +285,16 @@ export function PdfStamperTool({
       }));
     }
     if (resizeRef.current) {
-      const { id, startX, startY, origW, origH } = resizeRef.current;
+      const { id, startX, startY, origW, origH, origTamano } = resizeRef.current;
       const dx = e.clientX - startX;
       const dy = e.clientY - startY;
       // Keeps the proportion: a seal can't be stretched more on one side.
       const { w, h } = resizeKeepingAspect(origW, origH, dx, dy);
+      if (origTamano !== undefined) {
+        // A text grows or shrinks its font instead.
+        actualizarTexto(id, { tamano: tamanoAlRedimensionar(origTamano, origW, w) });
+        return;
+      }
       setItems((prev) => ({
         ...prev,
         [currentPage]: (prev[currentPage] ?? []).map((i) => (i.id === id ? { ...i, w, h } : i)),
@@ -266,7 +309,9 @@ export function PdfStamperTool({
 
   async function downloadPdf() {
     if (!pdfBytes) return;
-    const hasItems = Object.values(items).some((pageItems) => pageItems.length > 0);
+    const hasItems = Object.values(items).some((pageItems) =>
+      pageItems.some((i) => !i.texto || i.texto.contenido.trim() !== ""),
+    );
     if (!hasItems) {
       setStatus("No hay elementos para guardar");
       return;
@@ -283,7 +328,9 @@ export function PdfStamperTool({
         const pageSize = page.getSize();
 
         for (const item of pageItems) {
-          const response = await fetch(item.dataUrl);
+          if (item.texto && item.texto.contenido.trim() === "") continue;
+          const src = item.texto ? textoAImagen(item.texto, scale).dataUrl : item.dataUrl!;
+          const response = await fetch(src);
           const bytes = new Uint8Array(await response.arrayBuffer());
           const embedded = await doc.embedPng(bytes);
           const rect = computePdfDrawRect(
@@ -331,7 +378,9 @@ export function PdfStamperTool({
           Abrir PDF
         </Button>
         <StampPickerDialog seals={seals} onPick={handlePickStamp} />
-        <TextItemDialog onAdd={handleAddText} />
+        <Button variant="outline" onClick={agregarTexto} disabled={!pdfDoc}>
+          Texto
+        </Button>
         <SignatureDialog signatures={signatures} onPick={handlePickSignature} />
         <Button variant="outline" onClick={deleteSelected} disabled={!selectedId}>
           Eliminar elemento
@@ -382,28 +431,92 @@ export function PdfStamperTool({
 
       <p className="text-sm text-muted-foreground">{status}</p>
 
-      <div
-        className="relative inline-block"
-        onMouseMove={onOverlayMouseMove}
-        onMouseUp={onOverlayMouseUp}
-        onMouseLeave={onOverlayMouseUp}
-      >
-        <canvas ref={canvasRef} className="border" />
-        {currentItems.map((item) => (
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-start">
+        <div className="min-w-0 flex-1 overflow-auto">
           <div
-            key={item.id}
-            className={`absolute border ${item.id === selectedId ? "border-2 border-[#04B1AF]" : "border-transparent"}`}
-            style={{ left: item.x, top: item.y, width: item.w, height: item.h }}
-            onMouseDown={(e) => onItemMouseDown(e, item)}
+            className="relative inline-block"
+            onMouseMove={onOverlayMouseMove}
+            onMouseUp={onOverlayMouseUp}
+            onMouseLeave={onOverlayMouseUp}
           >
-            {/* eslint-disable-next-line @next/next/no-img-element -- data URL / signed URL overlay item, not a static asset */}
-            <img src={item.dataUrl} alt="" className="h-full w-full object-contain" draggable={false} />
-            <div
-              className="absolute -right-1 -bottom-1 h-3 w-3 cursor-se-resize bg-[#04B1AF]"
-              onMouseDown={(e) => onResizeMouseDown(e, item)}
+            <canvas
+              ref={canvasRef}
+              className="border"
+              onMouseDown={() => {
+                setSelectedId(null);
+                setEditingId(null);
+              }}
             />
+            {currentItems.map((item) => {
+              const t = item.texto;
+              const px = t ? t.tamano * scale : 0;
+              const estiloTexto: React.CSSProperties | undefined = t
+                ? {
+                    font: fuenteCss(t, px),
+                    lineHeight: ALTO_LINEA,
+                    padding: px * RELLENO,
+                    color: t.color,
+                    textAlign: t.alineacion,
+                    textDecoration: t.subrayado ? "underline" : "none",
+                    whiteSpace: "pre",
+                  }
+                : undefined;
+              return (
+                <div
+                  key={item.id}
+                  className={`absolute border ${item.id === selectedId ? "border-2 border-[#04B1AF]" : t ? "border-dashed border-[#04B1AF]/40" : "border-transparent"} ${t && editingId !== item.id ? "cursor-move" : ""}`}
+                  style={{ left: item.x, top: item.y, width: item.w, height: item.h }}
+                  onMouseDown={(e) => onItemMouseDown(e, item)}
+                  onDoubleClick={() => {
+                    if (t) {
+                      setSelectedId(item.id);
+                      setEditingId(item.id);
+                    }
+                  }}
+                >
+                  {t ? (
+                    editingId === item.id ? (
+                      <textarea
+                        autoFocus
+                        value={t.contenido}
+                        placeholder="Escribe aquí"
+                        wrap="off"
+                        aria-label="Texto en el documento"
+                        onChange={(e) => actualizarTexto(item.id, { contenido: e.target.value })}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") setEditingId(null);
+                        }}
+                        className="absolute inset-0 m-0 box-border h-full w-full resize-none overflow-hidden border-0 bg-transparent outline-none placeholder:text-muted-foreground"
+                        style={estiloTexto}
+                      />
+                    ) : (
+                      <div className="h-full w-full select-none overflow-visible" style={estiloTexto}>
+                        {t.contenido || <span className="text-muted-foreground italic">Escribe aquí</span>}
+                      </div>
+                    )
+                  ) : (
+                    // eslint-disable-next-line @next/next/no-img-element -- data URL / signed URL overlay item, not a static asset
+                    <img src={item.dataUrl} alt="" className="h-full w-full object-contain" draggable={false} />
+                  )}
+                  <div
+                    className="absolute -right-1 -bottom-1 h-3 w-3 cursor-se-resize bg-[#04B1AF]"
+                    onMouseDown={(e) => onResizeMouseDown(e, item)}
+                  />
+                </div>
+              );
+            })}
           </div>
-        ))}
+        </div>
+        {pdfDoc && (
+          <aside className="w-full lg:sticky lg:top-4 lg:w-72 lg:shrink-0">
+            <PanelTexto
+              estilo={currentItems.find((i) => i.id === selectedId)?.texto ?? null}
+              onChange={(cambio) => selectedId && actualizarTexto(selectedId, cambio)}
+              onEliminar={deleteSelected}
+            />
+          </aside>
+        )}
       </div>
     </div>
   );
