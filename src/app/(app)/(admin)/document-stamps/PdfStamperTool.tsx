@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import * as pdfjsLib from "pdfjs-dist";
 import { PDFDocument } from "pdf-lib";
+import { FileUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { StampPickerDialog } from "./StampPickerDialog";
 import { PanelTexto } from "./PanelTexto";
@@ -22,6 +23,7 @@ import {
   computeInitialSignatureSize,
   computeInitialStampSize,
   computePdfDrawRect,
+  pdfArrastrado,
   resizeKeepingAspect,
 } from "@/lib/pdfStamping";
 import type { SealWithUrl, SignatureWithUrl } from "./page";
@@ -86,6 +88,8 @@ export function PdfStamperTool({
   } | null>(null);
   // The text being typed right on the page (double click).
   const [editingId, setEditingId] = useState<string | null>(null);
+  // A file is being dragged over the tool.
+  const [arrastrando, setArrastrando] = useState(false);
 
   async function renderPage(
     doc: pdfjsLib.PDFDocumentProxy,
@@ -136,6 +140,36 @@ export function PdfStamperTool({
       setTotalPages(0);
       setStatus("No se pudo cargar el PDF. Verifica que el archivo no esté dañado.");
     }
+  }
+
+  // Drag and drop a PDF anywhere on the tool. Without preventDefault the
+  // browser would open the file in its own tab instead.
+  function llevaArchivos(e: React.DragEvent) {
+    return Array.from(e.dataTransfer.types).includes("Files");
+  }
+
+  function onDragOver(e: React.DragEvent) {
+    if (!llevaArchivos(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    if (!arrastrando) setArrastrando(true);
+  }
+
+  function onDragLeave(e: React.DragEvent) {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setArrastrando(false);
+  }
+
+  function onDrop(e: React.DragEvent) {
+    if (!llevaArchivos(e)) return;
+    e.preventDefault();
+    setArrastrando(false);
+    const archivos = e.dataTransfer.files;
+    const i = pdfArrastrado(archivos);
+    if (i < 0) {
+      setStatus("Solo se pueden abrir archivos PDF.");
+      return;
+    }
+    loadFile(archivos[i]);
   }
 
   async function goToPage(pageNum: number) {
@@ -362,7 +396,18 @@ export function PdfStamperTool({
   const currentItems = items[currentPage] ?? [];
 
   return (
-    <div className="space-y-3 rounded-lg border p-4">
+    <div
+      className="relative space-y-3 rounded-lg border p-4"
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
+      {arrastrando && (
+        <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-[#04B1AF] bg-[#04B1AF]/10 text-[#036E6C]">
+          <FileUp className="size-8" />
+          <p className="text-sm font-semibold">Suelta el PDF aquí</p>
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <input
           ref={fileInputRef}
@@ -434,14 +479,25 @@ export function PdfStamperTool({
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start">
         <div className="min-w-0 flex-1 overflow-auto">
           <div
-            className="relative inline-block"
+            className={pdfDoc ? "relative inline-block" : "relative block"}
             onMouseMove={onOverlayMouseMove}
             onMouseUp={onOverlayMouseUp}
             onMouseLeave={onOverlayMouseUp}
           >
+            {!pdfDoc && (
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="flex min-h-64 w-full min-w-72 flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed p-8 text-center text-muted-foreground transition-colors hover:border-[#04B1AF] hover:bg-muted/40"
+              >
+                <FileUp className="size-8 text-[#036E6C]" />
+                <span className="text-sm font-semibold text-foreground">Arrastra el PDF aquí</span>
+                <span className="text-xs">o toca para elegirlo de tu equipo</span>
+              </button>
+            )}
             <canvas
               ref={canvasRef}
-              className="border"
+              className={pdfDoc ? "border" : "hidden"}
               onMouseDown={() => {
                 setSelectedId(null);
                 setEditingId(null);

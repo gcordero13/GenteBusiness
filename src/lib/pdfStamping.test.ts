@@ -4,6 +4,7 @@ import {
   computeInitialSignatureSize,
   computeInitialStampSize,
   computePdfDrawRect,
+  pdfArrastrado,
   resizeKeepingAspect,
 } from "./pdfStamping";
 
@@ -81,5 +82,17 @@ describe("resizeKeepingAspect", () => {
     const { w, h } = resizeKeepingAspect(200, 100, -500, -500);
     expect(h).toBe(20);
     expect(w).toBe(40);
+  });
+});
+
+describe("pdfArrastrado", () => {
+  it("finds the PDF among the dropped files", () => {
+    expect(pdfArrastrado([{ name: "foto.png", type: "image/png" }, { name: "Contrato.PDF", type: "application/pdf" }])).toBe(1);
+    expect(pdfArrastrado([{ name: "Carta.pdf", type: "" }])).toBe(0);
+  });
+
+  it("returns -1 when nothing dropped is a PDF", () => {
+    expect(pdfArrastrado([{ name: "nota.docx", type: "application/msword" }])).toBe(-1);
+    expect(pdfArrastrado([])).toBe(-1);
   });
 });

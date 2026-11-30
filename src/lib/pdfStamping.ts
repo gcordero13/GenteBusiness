@@ -88,3 +88,15 @@ export function resizeKeepingAspect(
   const w = origW * escala;
   return { w, h: w / ratio };
 }
+
+/**
+ * The PDF to open from a drag and drop: index of the first file that is a PDF
+ * (by type, or by extension when the browser leaves the type empty), or -1.
+ */
+export function pdfArrastrado(files: ArrayLike<{ name: string; type: string }>): number {
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    if (f.type === "application/pdf" || (f.type === "" && /\.pdf$/i.test(f.name))) return i;
+  }
+  return -1;
+}
