@@ -40,6 +40,7 @@ export default async function AprendizajeGestionPage() {
                 <TableHead>Categoría</TableHead>
                 <TableHead>Estado</TableHead>
                 <TableHead className="text-right">Lecciones</TableHead>
+                <TableHead className="text-right">Estudiantes</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -57,11 +58,25 @@ export default async function AprendizajeGestionPage() {
                     </Badge>
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{c.leccionCount}</TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {c.inscritos === 0 ? (
+                      <span className="text-muted-foreground">—</span>
+                    ) : (
+                      <Link
+                        href={`/aprendizaje/gestion/${c.id}?pestana=estudiantes`}
+                        className="hover:underline"
+                        title={`${c.completados} de ${c.inscritos} lo completaron`}
+                      >
+                        {c.inscritos}
+                        <span className="text-muted-foreground"> · {c.completados} completados</span>
+                      </Link>
+                    )}
+                  </TableCell>
                 </TableRow>
               ))}
               {cursos.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={4} className="py-8 text-center text-muted-foreground">
+                  <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">
                     Todavía no hay cursos. Crea el primero.
                   </TableCell>
                 </TableRow>
