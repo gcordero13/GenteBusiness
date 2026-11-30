@@ -142,15 +142,23 @@ export function PdfStamperTool({
     }
   }
 
-  // Drag and drop a PDF anywhere on the tool. Without preventDefault the
-  // browser would open the file in its own tab instead.
+  // Drag and drop a PDF onto the document box only (user, 2026-11-29).
+  // Elsewhere on the tool the drop is refused, so the browser doesn't open
+  // the file in its own tab either.
   function llevaArchivos(e: React.DragEvent) {
     return Array.from(e.dataTransfer.types).includes("Files");
+  }
+
+  function rechazarFuera(e: React.DragEvent) {
+    if (!llevaArchivos(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "none";
   }
 
   function onDragOver(e: React.DragEvent) {
     if (!llevaArchivos(e)) return;
     e.preventDefault();
+    e.stopPropagation();
     e.dataTransfer.dropEffect = "copy";
     if (!arrastrando) setArrastrando(true);
   }
@@ -162,6 +170,7 @@ export function PdfStamperTool({
   function onDrop(e: React.DragEvent) {
     if (!llevaArchivos(e)) return;
     e.preventDefault();
+    e.stopPropagation();
     setArrastrando(false);
     const archivos = e.dataTransfer.files;
     const i = pdfArrastrado(archivos);
@@ -397,17 +406,10 @@ export function PdfStamperTool({
 
   return (
     <div
-      className="relative space-y-3 rounded-lg border p-4"
-      onDragOver={onDragOver}
-      onDragLeave={onDragLeave}
-      onDrop={onDrop}
+      className="space-y-3 rounded-lg border p-4"
+      onDragOver={rechazarFuera}
+      onDrop={rechazarFuera}
     >
-      {arrastrando && (
-        <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-[#04B1AF] bg-[#04B1AF]/10 text-[#036E6C]">
-          <FileUp className="size-8" />
-          <p className="text-sm font-semibold">Suelta el PDF aquí</p>
-        </div>
-      )}
       <div className="flex flex-wrap items-center gap-2">
         <input
           ref={fileInputRef}
@@ -483,7 +485,16 @@ export function PdfStamperTool({
             onMouseMove={onOverlayMouseMove}
             onMouseUp={onOverlayMouseUp}
             onMouseLeave={onOverlayMouseUp}
+            onDragOver={onDragOver}
+            onDragLeave={onDragLeave}
+            onDrop={onDrop}
           >
+            {arrastrando && (
+              <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-[#04B1AF] bg-[#04B1AF]/10 text-[#036E6C]">
+                <FileUp className="size-8" />
+                <p className="text-sm font-semibold">Suelta el PDF aquí</p>
+              </div>
+            )}
             {!pdfDoc && (
               <button
                 type="button"

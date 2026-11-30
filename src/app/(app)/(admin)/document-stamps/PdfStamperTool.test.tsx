@@ -27,6 +27,16 @@ describe("PdfStamperTool drag and drop", () => {
     await waitFor(() => expect(getDocument).toHaveBeenCalledTimes(1));
   });
 
+  it("ignores a PDF dropped outside the document box", () => {
+    getDocument.mockClear();
+    render(<PdfStamperTool seals={[]} signatures={[]} />);
+    soltar(screen.getByRole("button", { name: "Abrir PDF" }), [
+      new File(["%PDF-1.4"], "contrato.pdf", { type: "application/pdf" }),
+    ]);
+    expect(getDocument).not.toHaveBeenCalled();
+    expect(screen.queryByText("Cargando PDF...")).not.toBeInTheDocument();
+  });
+
   it("says only PDFs can be opened when another file is dropped", () => {
     getDocument.mockClear();
     render(<PdfStamperTool seals={[]} signatures={[]} />);
