@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { ImageIcon, MonitorPlay, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { Eye, ImageIcon, MonitorPlay, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -11,6 +11,8 @@ import { FIELD_CLASS_NAME, type ModuloOption, type Tutorial } from "@/lib/aprend
 import { tieneVideo } from "@/lib/aprendizaje/tutoriales";
 import { deleteTutorial, mostrarTutorialDeNuevo, saveTutorial, setTutorialActivo, type TutorialMedio } from "./actions";
 import { SharePointUploadButton } from "./[cursoId]/SharePointUploadButton";
+import type { VistasTutorial } from "@/lib/aprendizaje/tutorialVistas";
+import { VistasTutorialDialog } from "./VistasTutorialDialog";
 
 /**
  * Tutorials in Gestión (user, 2026-11-27): they are not courses - just a
@@ -21,9 +23,19 @@ import { SharePointUploadButton } from "./[cursoId]/SharePointUploadButton";
 /** Select value for tutorials without module (Mi perfil, seen by everyone). */
 const MI_PERFIL = "__mi_perfil";
 
-export function TutorialesGestion({ tutoriales, modulos }: { tutoriales: Tutorial[]; modulos: ModuloOption[] }) {
+export function TutorialesGestion({
+  tutoriales,
+  modulos,
+  vistas = {},
+}: {
+  tutoriales: Tutorial[];
+  modulos: ModuloOption[];
+  /** Who watched each tutorial, by id. */
+  vistas?: Record<string, VistasTutorial>;
+}) {
   const router = useRouter();
   const [editando, setEditando] = useState<Tutorial | "nuevo" | null>(null);
+  const [viendoVistas, setViendoVistas] = useState<Tutorial | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -79,6 +91,21 @@ export function TutorialesGestion({ tutoriales, modulos }: { tutoriales: Tutoria
                   {t.moduleLabel} · {tieneVideo(t) ? "Video" : "Imagen"}
                 </span>
               </span>
+              {vistas[t.id] && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="gap-1.5"
+                  onClick={() => setViendoVistas(t)}
+                  title="Quién lo vio y quién no"
+                >
+                  <Eye className="size-3.5" />
+                  Lo vieron{" "}
+                  <span className="tabular-nums">
+                    {vistas[t.id].vieron.length} de {vistas[t.id].vieron.length + vistas[t.id].faltan.length}
+                  </span>
+                </Button>
+              )}
               <label className="flex items-center gap-2 text-sm">
                 <input
                   type="checkbox"
@@ -126,6 +153,15 @@ export function TutorialesGestion({ tutoriales, modulos }: { tutoriales: Tutoria
             </li>
           ))}
         </ul>
+      )}
+
+      {viendoVistas && vistas[viendoVistas.id] && (
+        <VistasTutorialDialog
+          titulo={viendoVistas.title}
+          vistas={vistas[viendoVistas.id]}
+          videoSubido={viendoVistas.videoFile !== null}
+          onClose={() => setViendoVistas(null)}
+        />
       )}
 
       {editando && (

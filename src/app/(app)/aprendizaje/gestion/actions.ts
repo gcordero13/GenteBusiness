@@ -20,6 +20,7 @@ import type {
 } from "@/lib/aprendizaje/types";
 import { toTutorial, type RawTutorial } from "@/lib/aprendizaje/tutoriales";
 import { avanceEstudiantes, type AvanceFila, type UsuarioEstudiante } from "@/lib/aprendizaje/estudiantes";
+import { vistasPorTutorial, type Reproduccion, type VistasTutorial } from "@/lib/aprendizaje/tutorialVistas";
 import { toVideoEmbed } from "@/lib/aprendizaje/videoEmbed";
 import {
   pesoTotal,
@@ -100,36 +101,47 @@ async function todasLasFilas<T>(
   return filas;
 }
 
-/** Names and departments from the contacts directory (app_users.full_name is rarely filled in). */
-async function usuariosEstudiantes(userIds: string[]): Promise<Map<string, UsuarioEstudiante>> {
-  if (userIds.length === 0) return new Map();
+/**
+ * Every app user with their name and department from the contacts directory
+ * (app_users.full_name is rarely filled in). Read whole and paged, so no
+ * query carries a long list of ids.
+ */
+async function directorioPersonas(): Promise<{
+  usuarios: { id: string; roleProfileId: string | null; activo: boolean }[];
+  personas: Map<string, UsuarioEstudiante>;
+}> {
   const admin = createAdminClient();
-  const { data: users } = await admin.from("app_users").select("id, email, full_name").in("id", userIds);
-  const emails = (users ?? []).map((u) => u.email as string).filter(Boolean);
-  const { data: contacts } =
-    emails.length > 0
-      ? await admin.from("contacts").select("email, first_name, last_name, departments(name)").in("email", emails)
-      : { data: [] };
-  const contactoPorEmail = new Map(
-    ((contacts ?? []) as unknown as {
-      email: string;
+  const [users, contacts] = await Promise.all([
+    todasLasFilas<{ id: string; email: string; full_name: string | null; status: string | null; role_profile_id: string | null }>((d, h) =>
+      admin.from("app_users").select("id, email, full_name, status, role_profile_id").order("id").range(d, h),
+    ),
+    todasLasFilas<{
+      email: string | null;
       first_name: string | null;
       last_name: string | null;
       departments: { name: string } | { name: string }[] | null;
-    }[]).map((c) => {
-      const dept = Array.isArray(c.departments) ? c.departments[0] : c.departments;
-      return [c.email, { nombre: `${c.first_name ?? ""} ${c.last_name ?? ""}`.trim(), departamento: dept?.name ?? null }];
-    }),
+    }>((d, h) => admin.from("contacts").select("email, first_name, last_name, departments(name)").order("id").range(d, h)),
+  ]);
+  const contactoPorEmail = new Map(
+    contacts
+      .filter((c) => c.email)
+      .map((c) => {
+        const dept = Array.isArray(c.departments) ? c.departments[0] : c.departments;
+        return [
+          c.email!.toLowerCase(),
+          { nombre: `${c.first_name ?? ""} ${c.last_name ?? ""}`.trim(), departamento: dept?.name ?? null },
+        ];
+      }),
   );
-  return new Map(
-    ((users ?? []) as { id: string; email: string; full_name: string | null }[]).map((u) => {
-      const contacto = contactoPorEmail.get(u.email);
-      return [
-        u.id,
-        { nombre: contacto?.nombre || u.full_name || null, email: u.email, departamento: contacto?.departamento ?? null },
-      ];
-    }),
-  );
+  return {
+    usuarios: users.map((u) => ({ id: u.id, roleProfileId: u.role_profile_id, activo: u.status === "active" })),
+    personas: new Map(
+      users.map((u) => {
+        const contacto = contactoPorEmail.get((u.email ?? "").toLowerCase());
+        return [u.id, { nombre: contacto?.nombre || u.full_name || null, email: u.email, departamento: contacto?.departamento ?? null }];
+      }),
+    ),
+  };
 }
 
 type Inscripcion = { curso_id: string; app_user_id: string; started_at: string; completed_at: string | null };
@@ -172,7 +184,7 @@ export async function listAvanceGeneral(): Promise<{ cursos: { id: string; titul
     title: string;
     aprendizaje_lecciones: { id: string; eval_questions_per_attempt: number | null; eval_weight: number | null }[] | null;
   }[];
-  const usuarios = await usuariosEstudiantes([...new Set(inscripciones.map((i) => i.app_user_id))]);
+  const usuarios = (await directorioPersonas()).personas;
 
   const filas: AvanceFila[] = [];
   for (const curso of listaCursos) {
@@ -733,3 +745,63 @@ export async function deleteTutorial(id: string): Promise<ActionResult> {
   revalidateTutoriales();
   return {};
 }
+
+/**
+ * For each tutorial: who opened it (from the pop-up or Aprende) and which
+ * active people with that module haven't yet (user, 2026-11-30).
+ */
+export async function listVistasTutoriales(): Promise<Record<string, VistasTutorial>> {
+  const ctx = await managerClient();
+  if (!ctx) return {};
+  const admin = createAdminClient();
+  const [{ data: tutoriales }, reproducciones, permisos, directorio] = await Promise.all([
+    ctx.supabase.from("aprendizaje_tutoriales").select("id, module_key"),
+    todasLasFilas<Reproduccion>((d, h) =>
+      ctx.supabase
+        .from("aprendizaje_tutoriales_reproducciones")
+        .select("app_user_id, tutorial_id, primera_vez, ultima_vez, veces, terminado_at")
+        .order("tutorial_id")
+        .order("app_user_id")
+        .range(d, h),
+    ),
+    todasLasFilas<{
+      role_profile_id: string;
+      can_view: boolean;
+      can_add: boolean;
+      can_edit: boolean;
+      can_delete: boolean;
+      can_deactivate: boolean;
+      can_manage: boolean;
+      can_authorize: boolean;
+      modules: { key: string } | { key: string }[] | null;
+    }>((d, h) =>
+      admin
+        .from("role_profile_permissions")
+        .select("role_profile_id, can_view, can_add, can_edit, can_delete, can_deactivate, can_manage, can_authorize, modules(key)")
+        .order("role_profile_id")
+        .order("module_id")
+        .range(d, h),
+    ),
+    directorioPersonas(),
+  ]);
+
+  // Same rule as aprendizaje_tiene_modulo: ANY permission on the module.
+  const perfilesPorModulo = new Map<string, Set<string>>();
+  for (const p of permisos) {
+    const modulo = Array.isArray(p.modules) ? p.modules[0] : p.modules;
+    const alguno = p.can_view || p.can_add || p.can_edit || p.can_delete || p.can_deactivate || p.can_manage || p.can_authorize;
+    if (!modulo?.key || !alguno) continue;
+    const set = perfilesPorModulo.get(modulo.key) ?? new Set<string>();
+    set.add(p.role_profile_id);
+    perfilesPorModulo.set(modulo.key, set);
+  }
+
+  return vistasPorTutorial({
+    tutoriales: ((tutoriales ?? []) as { id: string; module_key: string | null }[]).map((t) => ({ id: t.id, moduleKey: t.module_key })),
+    usuariosActivos: directorio.usuarios.filter((u) => u.activo),
+    perfilesPorModulo,
+    reproducciones,
+    personas: directorio.personas,
+  });
+}
+

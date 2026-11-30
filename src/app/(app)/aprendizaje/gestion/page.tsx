@@ -5,14 +5,19 @@ import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { CATEGORY_LABELS, STATUS_LABELS } from "@/lib/aprendizaje/types";
 import { aprendizajeFlags } from "../actions";
-import { listCursosGestion, listModulos, listTutorialesGestion } from "./actions";
+import { listCursosGestion, listModulos, listTutorialesGestion, listVistasTutoriales } from "./actions";
 import { NuevoCursoDialog } from "./NuevoCursoDialog";
 import { TutorialesGestion } from "./TutorialesGestion";
 
 export default async function AprendizajeGestionPage() {
   const flags = await aprendizajeFlags();
   if (!flags.canManage) redirect("/aprendizaje");
-  const [cursos, tutoriales, modulos] = await Promise.all([listCursosGestion(), listTutorialesGestion(), listModulos()]);
+  const [cursos, tutoriales, modulos, vistas] = await Promise.all([
+    listCursosGestion(),
+    listTutorialesGestion(),
+    listModulos(),
+    listVistasTutoriales(),
+  ]);
 
   return (
     <div className="min-h-full bg-gradient-to-b from-[#04B1AF]/[0.06] via-transparent to-transparent">
@@ -92,7 +97,7 @@ export default async function AprendizajeGestionPage() {
           </Table>
         </div>
 
-        <TutorialesGestion tutoriales={tutoriales} modulos={modulos} />
+        <TutorialesGestion tutoriales={tutoriales} modulos={modulos} vistas={vistas} />
       </div>
     </div>
   );

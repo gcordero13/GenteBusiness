@@ -47,7 +47,7 @@ export function TutorialModuloDialog({
           </p>
           <DialogTitle className="text-lg font-bold">{tutorial.title}</DialogTitle>
         </DialogHeader>
-        <TutorialMedia tutorial={tutorial} />
+        <TutorialMedia tutorial={tutorial} tutorialId={tutorial.tutorialId} />
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           {canViewAprendizaje && (
             <Link

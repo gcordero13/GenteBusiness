@@ -3,10 +3,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TutorialPendiente } from "@/lib/aprendizaje/tutoriales";
 
 const cerrarTutorial = vi.fn();
+const registrarVistaTutorial = vi.fn();
 const refresh = vi.fn();
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
-vi.mock("./actions", () => ({ cerrarTutorial: (...args: unknown[]) => cerrarTutorial(...args) }));
+vi.mock("./actions", () => ({
+  cerrarTutorial: (...args: unknown[]) => cerrarTutorial(...args),
+  registrarVistaTutorial: (...args: unknown[]) => registrarVistaTutorial(...args),
+}));
 
 const { TutorialModuloDialog } = await import("./TutorialModuloDialog");
 
@@ -22,6 +26,7 @@ const TUTORIAL: TutorialPendiente = {
 describe("TutorialModuloDialog", () => {
   beforeEach(() => {
     cerrarTutorial.mockReset().mockResolvedValue({});
+    registrarVistaTutorial.mockReset().mockResolvedValue(undefined);
     refresh.mockReset();
   });
 
@@ -52,5 +57,12 @@ describe("TutorialModuloDialog", () => {
   it("hides the Aprende link from people without access to it", () => {
     render(<TutorialModuloDialog tutorial={TUTORIAL} canViewAprendizaje={false} />);
     expect(screen.queryByRole("link", { name: "Ver todos los tutoriales" })).toBeNull();
+  });
+
+  it("records that the person saw it, and when the uploaded video ends", () => {
+    const { baseElement } = render(<TutorialModuloDialog tutorial={TUTORIAL} canViewAprendizaje />);
+    expect(registrarVistaTutorial).toHaveBeenCalledWith("t1");
+    fireEvent.ended(baseElement.querySelector("video")!);
+    expect(registrarVistaTutorial).toHaveBeenLastCalledWith("t1", true);
   });
 });

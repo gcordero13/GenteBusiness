@@ -16,13 +16,20 @@ export function hasVideo(leccion: Leccion): boolean {
  * without growing taller than ~60% of the screen, so it's fully visible
  * with room for the title and the bottom bar.
  */
-export function LeccionVideo({ leccion }: { leccion: Pick<Leccion, "title" | "videoUrl" | "videoFile"> }) {
+export function LeccionVideo({
+  leccion,
+  onTerminado,
+}: {
+  leccion: Pick<Leccion, "title" | "videoUrl" | "videoFile">;
+  /** Called when an uploaded video plays to the end (links can't tell). */
+  onTerminado?: () => void;
+}) {
   const embed = leccion.videoUrl ? toVideoEmbed(leccion.videoUrl) : null;
   return (
     <div className="mx-auto w-full" style={{ maxWidth: VIDEO_MAX_WIDTH }}>
       <div className="aspect-video w-full overflow-hidden rounded-xl bg-black shadow-sm">
         {leccion.videoFile ? (
-          <video controls preload="metadata" src={archivoUrl(leccion.videoFile)} className="size-full" />
+          <video controls preload="metadata" src={archivoUrl(leccion.videoFile)} className="size-full" onEnded={onTerminado} />
         ) : embed?.kind === "iframe" ? (
           <iframe
             src={embed.src}

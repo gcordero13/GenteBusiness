@@ -61,7 +61,7 @@ export function TutorialesCatalogo({ tutoriales }: { tutoriales: Tutorial[] }) {
                 </p>
                 <DialogTitle className="text-lg font-bold">{abierto.title}</DialogTitle>
               </DialogHeader>
-              <TutorialMedia tutorial={abierto} />
+              <TutorialMedia key={abierto.id} tutorial={abierto} tutorialId={abierto.id} />
             </>
           )}
         </DialogContent>
