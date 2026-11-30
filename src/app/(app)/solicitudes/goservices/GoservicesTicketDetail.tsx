@@ -237,7 +237,7 @@ export function GoservicesTicketDetail({
 
       {showComments && (
         <div className="overflow-hidden rounded-xl border border-border">
-          <GoservicesCommentThread requestId={request.id} canComment={mode.kind !== "readonly"} />
+          <GoservicesCommentThread requestId={request.id} />
         </div>
       )}
     </div>

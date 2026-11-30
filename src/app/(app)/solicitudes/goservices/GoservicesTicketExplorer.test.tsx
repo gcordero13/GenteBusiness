@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, fireEvent, within } from "@testing-library/react";
 import type { GoservicesRequestRow } from "./actions";
 
@@ -119,5 +119,43 @@ describe("GoservicesTicketExplorer", () => {
     render(<GoservicesTicketExplorer requests={filas} mode={{ kind: "gestor", assignableUsers: [] }} />);
     expect(screen.getByRole("button", { name: /Completado\s*1/ })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("heading", { name: "#1040 · Plomería" })).toBeInTheDocument();
+  });
+
+  describe("conversation beside the detail", () => {
+    // jsdom has no layout: a fake ResizeObserver reports the explorer's width.
+    function conAncho(ancho: number) {
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          constructor(private cb: ResizeObserverCallback) {}
+          observe() {
+            this.cb([{ contentRect: { width: ancho } } as ResizeObserverEntry], this as unknown as ResizeObserver);
+          }
+          disconnect() {}
+          unobserve() {}
+        },
+      );
+    }
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("gets its own column when the explorer is wide enough, even for a gestor on a 1280 px screen", async () => {
+      conAncho(1000);
+      render(<GoservicesTicketExplorer requests={filas} mode={{ kind: "gestor", assignableUsers: [] }} />);
+      expect(await screen.findByRole("region", { name: "Conversación" })).toBeInTheDocument();
+    });
+
+    it("goes under the detail when there is no room", async () => {
+      conAncho(900);
+      render(<GoservicesTicketExplorer requests={filas} mode={{ kind: "gestor", assignableUsers: [] }} />);
+      expect(screen.queryByRole("region", { name: "Conversación" })).not.toBeInTheDocument();
+      expect(await screen.findByRole("heading", { name: "Conversación" })).toBeInTheDocument();
+    });
+
+    it("lets the requester write in it", async () => {
+      conAncho(1000);
+      render(<GoservicesTicketExplorer requests={filas} mode={{ kind: "readonly" }} />);
+      expect(await screen.findByLabelText("Escribe un comentario")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Enviar/ })).toBeInTheDocument();
+    });
   });
 });

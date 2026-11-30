@@ -603,7 +603,11 @@ export async function addGoservicesComment(requestId: string, body: string): Pro
     author_app_user_id: user.id,
     body: body.trim(),
   });
-  if (error) return { error: error.message };
+  if (error) {
+    return {
+      error: error.message.includes("row-level security") ? "No puedes comentar en esta solicitud." : error.message,
+    };
+  }
 
   revalidatePath("/solicitudes/goservices");
   revalidatePath("/solicitudes/goservices/asignadas");

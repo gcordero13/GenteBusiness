@@ -12,18 +12,12 @@ function autor(c: GoservicesCommentRow): string {
   return c.authorName ?? c.authorEmail.split("@")[0];
 }
 
-// The ticket's conversation, as a chat. `fill` = it has its own column (the
-// wide Lista view) and stretches to its height with the box to write pinned
-// at the bottom; otherwise it sits under the detail with a bounded height.
-export function GoservicesCommentThread({
-  requestId,
-  canComment,
-  fill = false,
-}: {
-  requestId: string;
-  canComment: boolean;
-  fill?: boolean;
-}) {
+// The ticket's conversation, as a chat. Everyone who sees the ticket can
+// write in it: the requester too (user, 2026-11-29), not only the assignee
+// and the gestores. `fill` = it has its own column (the wide Lista view) and
+// stretches to its height with the box to write pinned at the bottom;
+// otherwise it sits under the detail with a bounded height.
+export function GoservicesCommentThread({ requestId, fill = false }: { requestId: string; fill?: boolean }) {
   const [comments, setComments] = useState<GoservicesCommentRow[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [body, setBody] = useState("");
@@ -110,35 +104,33 @@ export function GoservicesCommentThread({
         )}
       </div>
 
-      {canComment && (
-        <div className="space-y-2 border-t border-border p-3">
-          <label htmlFor={`comentario-${requestId}`} className="sr-only">
-            Escribe un comentario
-          </label>
-          <textarea
-            id={`comentario-${requestId}`}
-            className="w-full resize-none rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-[#04B1AF]"
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-            placeholder="Escribe un comentario…"
-            rows={2}
-            disabled={isPending}
-          />
-          <div className="flex items-center justify-end gap-2">
-            {error && <p className="text-xs text-red-600">{error}</p>}
-            <Button
-              type="button"
-              size="sm"
-              disabled={isPending || !body.trim()}
-              className="gap-1.5 bg-[#036E6C] text-white hover:bg-[#036E6C]/90"
-              onClick={onSubmit}
-            >
-              <Send className="size-3.5" />
-              Enviar
-            </Button>
-          </div>
+      <div className="space-y-2 border-t border-border p-3">
+        <label htmlFor={`comentario-${requestId}`} className="sr-only">
+          Escribe un comentario
+        </label>
+        <textarea
+          id={`comentario-${requestId}`}
+          className="w-full resize-none rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-[#04B1AF]"
+          value={body}
+          onChange={(e) => setBody(e.target.value)}
+          placeholder="Escribe un comentario…"
+          rows={2}
+          disabled={isPending}
+        />
+        <div className="flex items-center justify-end gap-2">
+          {error && <p className="text-xs text-red-600">{error}</p>}
+          <Button
+            type="button"
+            size="sm"
+            disabled={isPending || !body.trim()}
+            className="gap-1.5 bg-[#036E6C] text-white hover:bg-[#036E6C]/90"
+            onClick={onSubmit}
+          >
+            <Send className="size-3.5" />
+            Enviar
+          </Button>
         </div>
-      )}
+      </div>
     </div>
   );
 }

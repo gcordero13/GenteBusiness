@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   ArrowDownNarrowWide,
@@ -59,18 +59,22 @@ const TIPOS: { key: TipoFiltro; label: string; icon?: typeof Wrench }[] = [
 ];
 
 // The conversation gets its own column only when there's room for three
-// (list, detail, conversation); below that it goes under the detail.
-const ANCHO_TRES_COLUMNAS = "(min-width: 1360px)";
+// (list 300 + detail 360 + conversation 300 + gaps). Measured on the
+// explorer itself, not the window, so the side menu is accounted for and a
+// 1280 px screen still fits it (user report 2026-11-29: in Gestión the
+// conversation ended up far below the long detail).
+const ANCHO_TRES_COLUMNAS = 980;
 
-function suscribirAncho(onChange: () => void) {
-  if (typeof window === "undefined" || !window.matchMedia) return () => {};
-  const mq = window.matchMedia(ANCHO_TRES_COLUMNAS);
-  mq.addEventListener("change", onChange);
-  return () => mq.removeEventListener("change", onChange);
-}
-
-function hayTresColumnas() {
-  return typeof window !== "undefined" && !!window.matchMedia && window.matchMedia(ANCHO_TRES_COLUMNAS).matches;
+/** Width of the element, kept up to date (0 until measured, or without ResizeObserver). */
+function useAncho<T extends HTMLElement>(): [(el: T | null) => void, number] {
+  const [ancho, setAncho] = useState(0);
+  const ref = useCallback((el: T | null) => {
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(([entrada]) => setAncho(entrada.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, ancho];
 }
 
 // "hace 25 min" depends on the clock, so it only renders in the browser
@@ -119,7 +123,8 @@ export function GoservicesTicketExplorer({
   const [modalRequestId, setModalRequestId] = useState<string | null>(null);
   const modalRequest = modalRequestId ? (requests.find((r) => r.id === modalRequestId) ?? null) : null;
 
-  const tresColumnas = useSyncExternalStore(suscribirAncho, hayTresColumnas, () => false);
+  const [filaRef, anchoFila] = useAncho<HTMLDivElement>();
+  const tresColumnas = anchoFila >= ANCHO_TRES_COLUMNAS;
   const ahora = useSyncExternalStore(suscribirMinuto, () => ahoraCache, () => null);
 
   const esGestor = mode.kind === "gestor";
@@ -281,13 +286,14 @@ export function GoservicesTicketExplorer({
       ) : viewMode === "table" ? (
         <GoservicesTableView requests={filtered} onSelect={setModalRequestId} />
       ) : (
-        <div className="flex w-full min-w-0 flex-col gap-3 md:min-h-[30rem] md:flex-1 md:flex-row">
+        <div ref={filaRef} className="flex w-full min-w-0 flex-col gap-3 md:min-h-[30rem] md:flex-1 md:flex-row">
           {/* LIST */}
           <section
             aria-label="Solicitudes"
             className={cn(
               mobileView === "detail" ? "hidden md:flex" : "flex",
-              "w-full min-w-0 flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-sm md:w-[340px] md:shrink-0 lg:w-[370px] min-[1360px]:w-[340px]",
+              "w-full min-w-0 flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-sm md:shrink-0",
+              tresColumnas ? "md:w-[300px] min-[1500px]:w-[340px]" : "md:w-[340px] lg:w-[370px]",
             )}
           >
             <div className="flex items-center justify-between gap-2 border-b border-border px-3.5 py-2">
@@ -460,12 +466,11 @@ export function GoservicesTicketExplorer({
           {tresColumnas && selectedRequest && (
             <section
               aria-label="Conversación"
-              className="flex w-[300px] shrink-0 flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-sm"
+              className="flex w-[300px] shrink-0 flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-sm min-[1500px]:w-[340px]"
             >
               <GoservicesCommentThread
                 key={selectedRequest.id}
                 requestId={selectedRequest.id}
-                canComment={mode.kind !== "readonly"}
                 fill
               />
             </section>
