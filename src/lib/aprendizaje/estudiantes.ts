@@ -81,25 +81,117 @@ export function avanceEstudiantes(input: {
     .sort((a, b) => b.ultimaActividad.localeCompare(a.ultimaActividad));
 }
 
-export function resumenAvance(filas: EstudianteAvance[]) {
+/** One person in one course, for the general view across every course. */
+export interface AvanceFila extends EstudianteAvance {
+  cursoId: string;
+  cursoTitulo: string;
+}
+
+export type FiltroEstado = "todos" | EstadoEstudiante;
+
+export interface FiltrosAvance {
+  busqueda: string;
+  /** "" = every course. */
+  cursoId: string;
+  /** "" = every department; SIN_DEPARTAMENTO = people without one. */
+  departamento: string;
+  estado: FiltroEstado;
+}
+
+export const SIN_DEPARTAMENTO = "__sin__";
+export const FILTROS_INICIALES: FiltrosAvance = { busqueda: "", cursoId: "", departamento: "", estado: "todos" };
+
+const sinAcentos = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
+export function filtrarAvance(filas: AvanceFila[], f: FiltrosAvance): AvanceFila[] {
+  const q = sinAcentos(f.busqueda.trim());
+  return filas.filter(
+    (r) =>
+      (!f.cursoId || r.cursoId === f.cursoId) &&
+      (!f.departamento ||
+        (f.departamento === SIN_DEPARTAMENTO ? r.departamento === null : r.departamento === f.departamento)) &&
+      (f.estado === "todos" || r.estado === f.estado) &&
+      (!q || sinAcentos(`${r.nombre} ${r.email}`).includes(q)),
+  );
+}
+
+/** Departments present in the rows, alphabetical. */
+export function departamentosDe(filas: AvanceFila[]): string[] {
+  return [...new Set(filas.map((f) => f.departamento).filter((d): d is string => d !== null))].sort((a, b) =>
+    a.localeCompare(b, "es"),
+  );
+}
+
+const promedio = (ns: number[]) => (ns.length > 0 ? Math.round(ns.reduce((s, n) => s + n, 0) / ns.length) : null);
+const notas = (filas: AvanceFila[]) => filas.map((f) => f.nota).filter((n): n is number => n !== null);
+
+export function resumenGeneral(filas: AvanceFila[]) {
   const completados = filas.filter((f) => f.estado === "completado").length;
   return {
-    inscritos: filas.length,
+    personas: new Set(filas.map((f) => f.appUserId)).size,
+    inscripciones: filas.length,
     enProgreso: filas.length - completados,
     completados,
-    avancePromedio: filas.length > 0 ? Math.round(filas.reduce((s, f) => s + f.porcentaje, 0) / filas.length) : 0,
+    avancePromedio: promedio(filas.map((f) => f.porcentaje)) ?? 0,
   };
 }
 
-export type FiltroEstudiantes = "todos" | EstadoEstudiante;
+export interface GrupoPersona {
+  appUserId: string;
+  nombre: string;
+  email: string;
+  departamento: string | null;
+  cursos: AvanceFila[];
+  completados: number;
+  avancePromedio: number;
+  notaPromedio: number | null;
+  ultimaActividad: string;
+}
 
-const sinAcentos = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+/** One entry per person with their courses, latest activity first. */
+export function agruparPorPersona(filas: AvanceFila[]): GrupoPersona[] {
+  const grupos = new Map<string, AvanceFila[]>();
+  for (const f of filas) grupos.set(f.appUserId, [...(grupos.get(f.appUserId) ?? []), f]);
+  return [...grupos.values()]
+    .map((cursos) => {
+      const ordenados = [...cursos].sort((a, b) => b.ultimaActividad.localeCompare(a.ultimaActividad));
+      const p = ordenados[0];
+      return {
+        appUserId: p.appUserId,
+        nombre: p.nombre,
+        email: p.email,
+        departamento: p.departamento,
+        cursos: ordenados,
+        completados: cursos.filter((c) => c.estado === "completado").length,
+        avancePromedio: promedio(cursos.map((c) => c.porcentaje)) ?? 0,
+        notaPromedio: promedio(notas(cursos)),
+        ultimaActividad: p.ultimaActividad,
+      };
+    })
+    .sort((a, b) => b.ultimaActividad.localeCompare(a.ultimaActividad));
+}
 
-export function filtrarEstudiantes(filas: EstudianteAvance[], filtro: FiltroEstudiantes, busqueda: string) {
-  const q = sinAcentos(busqueda.trim());
-  return filas.filter(
-    (f) =>
-      (filtro === "todos" || f.estado === filtro) &&
-      (!q || sinAcentos(`${f.nombre} ${f.email} ${f.departamento ?? ""}`).includes(q)),
-  );
+export interface GrupoCurso {
+  cursoId: string;
+  titulo: string;
+  estudiantes: AvanceFila[];
+  completados: number;
+  avancePromedio: number;
+  notaPromedio: number | null;
+}
+
+/** One entry per course that has someone in the rows, most students first. */
+export function agruparPorCurso(filas: AvanceFila[]): GrupoCurso[] {
+  const grupos = new Map<string, AvanceFila[]>();
+  for (const f of filas) grupos.set(f.cursoId, [...(grupos.get(f.cursoId) ?? []), f]);
+  return [...grupos.values()]
+    .map((estudiantes) => ({
+      cursoId: estudiantes[0].cursoId,
+      titulo: estudiantes[0].cursoTitulo,
+      estudiantes,
+      completados: estudiantes.filter((e) => e.estado === "completado").length,
+      avancePromedio: promedio(estudiantes.map((e) => e.porcentaje)) ?? 0,
+      notaPromedio: promedio(notas(estudiantes)),
+    }))
+    .sort((a, b) => b.estudiantes.length - a.estudiantes.length || a.titulo.localeCompare(b.titulo, "es"));
 }

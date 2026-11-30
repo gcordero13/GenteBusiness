@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Users } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { CATEGORY_LABELS, STATUS_LABELS } from "@/lib/aprendizaje/types";
@@ -26,6 +26,13 @@ export default async function AprendizajeGestionPage() {
             <h1 className="text-2xl font-bold tracking-tight text-foreground">Aprende · Gestión</h1>
             <p className="text-sm text-muted-foreground">Crea cursos, historias y tutoriales.</p>
           </div>
+          <Link
+            href="/aprendizaje/gestion/estudiantes"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#036E6C] px-3.5 text-sm font-medium text-white hover:bg-[#036E6C]/90"
+          >
+            <Users className="size-4" />
+            Avance de estudiantes
+          </Link>
         </div>
 
         <div className="flex flex-wrap items-end justify-between gap-3">
@@ -63,7 +70,7 @@ export default async function AprendizajeGestionPage() {
                       <span className="text-muted-foreground">—</span>
                     ) : (
                       <Link
-                        href={`/aprendizaje/gestion/${c.id}?pestana=estudiantes`}
+                        href={`/aprendizaje/gestion/estudiantes?curso=${c.id}`}
                         className="hover:underline"
                         title={`${c.completados} de ${c.inscritos} lo completaron`}
                       >

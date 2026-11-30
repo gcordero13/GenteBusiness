@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { avanceEstudiantes, filtrarEstudiantes, resumenAvance } from "./estudiantes";
+import {
+  FILTROS_INICIALES,
+  SIN_DEPARTAMENTO,
+  agruparPorCurso,
+  agruparPorPersona,
+  avanceEstudiantes,
+  departamentosDe,
+  filtrarAvance,
+  resumenGeneral,
+  type AvanceFila,
+} from "./estudiantes";
 
 const lecciones = [
   { id: "l1", quiz: null },
@@ -66,12 +76,63 @@ describe("avanceEstudiantes", () => {
     expect(sinQuiz.porcentaje).toBe(0);
     expect(sinQuiz.ultimaActividad).toBe("2026-11-20T10:00:00Z");
   });
+});
 
-  it("summarises and filters", () => {
-    expect(resumenAvance(filas)).toEqual({ inscritos: 2, enProgreso: 1, completados: 1, avancePromedio: 67 });
-    expect(resumenAvance([])).toEqual({ inscritos: 0, enProgreso: 0, completados: 0, avancePromedio: 0 });
-    expect(filtrarEstudiantes(filas, "completado", "").map((f) => f.appUserId)).toEqual(["u2"]);
-    expect(filtrarEstudiantes(filas, "todos", "conta").map((f) => f.appUserId)).toEqual(["u1"]);
-    expect(filtrarEstudiantes(filas, "todos", "perez").map((f) => f.appUserId)).toEqual(["u1"]);
+const fila = (over: Partial<AvanceFila>): AvanceFila => ({
+  appUserId: "u1",
+  nombre: "Ana Pérez",
+  email: "ana@empresa.com",
+  departamento: "Contabilidad",
+  leccionesVistas: 1,
+  totalLecciones: 2,
+  porcentaje: 50,
+  nota: null,
+  estado: "en_progreso",
+  iniciado: "2026-11-20T10:00:00Z",
+  completado: null,
+  ultimaActividad: "2026-11-21T10:00:00Z",
+  cursoId: "c1",
+  cursoTitulo: "Ciberseguridad",
+  ...over,
+});
+
+describe("vista general", () => {
+  const filas = [
+    fila({ nota: 80 }),
+    fila({ cursoId: "c2", cursoTitulo: "Excel", porcentaje: 100, estado: "completado", nota: 90, ultimaActividad: "2026-11-28T10:00:00Z" }),
+    fila({ appUserId: "u2", nombre: "Luis Gómez", email: "luis@empresa.com", departamento: "Tecnología", porcentaje: 0 }),
+    fila({ appUserId: "u3", nombre: "Rosa Díaz", email: "rosa@empresa.com", departamento: null, porcentaje: 100, estado: "completado" }),
+  ];
+
+  it("filters by course, department, status and person", () => {
+    const ids = (f: Partial<typeof FILTROS_INICIALES>) =>
+      filtrarAvance(filas, { ...FILTROS_INICIALES, ...f }).map((r) => `${r.appUserId}/${r.cursoId}`);
+    expect(ids({ cursoId: "c2" })).toEqual(["u1/c2"]);
+    expect(ids({ departamento: "Tecnología" })).toEqual(["u2/c1"]);
+    expect(ids({ departamento: SIN_DEPARTAMENTO })).toEqual(["u3/c1"]);
+    expect(ids({ estado: "completado" })).toEqual(["u1/c2", "u3/c1"]);
+    expect(ids({ busqueda: "perez" })).toEqual(["u1/c1", "u1/c2"]);
+    expect(ids({ busqueda: "luis@" })).toEqual(["u2/c1"]);
+  });
+
+  it("lists departments and totals", () => {
+    expect(departamentosDe(filas)).toEqual(["Contabilidad", "Tecnología"]);
+    expect(resumenGeneral(filas)).toEqual({ personas: 3, inscripciones: 4, enProgreso: 2, completados: 2, avancePromedio: 63 });
+  });
+
+  it("groups by person with their courses, latest activity first", () => {
+    const [ana, ...resto] = agruparPorPersona(filas);
+    expect(ana.nombre).toBe("Ana Pérez");
+    expect(ana.cursos.map((c) => c.cursoTitulo)).toEqual(["Excel", "Ciberseguridad"]);
+    expect([ana.completados, ana.avancePromedio, ana.notaPromedio]).toEqual([1, 75, 85]);
+    expect(resto.map((p) => p.notaPromedio)).toEqual([null, null]);
+  });
+
+  it("groups by course, most students first", () => {
+    const grupos = agruparPorCurso(filas);
+    expect(grupos.map((g) => [g.titulo, g.estudiantes.length, g.completados, g.avancePromedio])).toEqual([
+      ["Ciberseguridad", 3, 1, 50],
+      ["Excel", 1, 1, 100],
+    ]);
   });
 });

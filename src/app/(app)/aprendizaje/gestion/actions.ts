@@ -19,7 +19,7 @@ import type {
   Tutorial,
 } from "@/lib/aprendizaje/types";
 import { toTutorial, type RawTutorial } from "@/lib/aprendizaje/tutoriales";
-import { avanceEstudiantes, type EstudianteAvance, type UsuarioEstudiante } from "@/lib/aprendizaje/estudiantes";
+import { avanceEstudiantes, type AvanceFila, type UsuarioEstudiante } from "@/lib/aprendizaje/estudiantes";
 import { toVideoEmbed } from "@/lib/aprendizaje/videoEmbed";
 import {
   pesoTotal,
@@ -86,33 +86,23 @@ export async function listCursosGestion(): Promise<(GestionCursoRow & { inscrito
   }));
 }
 
-/**
- * Everyone enrolled in the course (a person is enrolled once they finish a
- * lesson or start a quiz) with their progress. Progress rows are read with
- * the manager's own client (RLS: aprendizaje_can_manage); only the names
- * come from the admin client, as in GoServices.
- */
-export async function listEstudiantesCurso(cursoId: string): Promise<EstudianteAvance[]> {
-  const ctx = await managerClient();
-  if (!ctx) return [];
-  const [{ data: lecciones }, { data: inscripciones }, { data: intentos }] = await Promise.all([
-    ctx.supabase.from("aprendizaje_lecciones").select("id, eval_questions_per_attempt, eval_weight").eq("curso_id", cursoId),
-    ctx.supabase.from("aprendizaje_inscripciones").select("app_user_id, started_at, completed_at").eq("curso_id", cursoId),
-    ctx.supabase
-      .from("aprendizaje_intentos")
-      .select("app_user_id, leccion_id, score, submitted_at")
-      .eq("curso_id", cursoId)
-      .not("submitted_at", "is", null),
-  ]);
-  if (!inscripciones || inscripciones.length === 0) return [];
+// PostgREST returns at most 1000 rows per request: read every page.
+async function todasLasFilas<T>(
+  pagina: (desde: number, hasta: number) => PromiseLike<{ data: unknown[] | null; error: unknown }>,
+): Promise<T[]> {
+  const filas: T[] = [];
+  for (let desde = 0; ; desde += 1000) {
+    const { data, error } = await pagina(desde, desde + 999);
+    if (error || !data) break;
+    filas.push(...(data as T[]));
+    if (data.length < 1000) break;
+  }
+  return filas;
+}
 
-  const leccionIds = (lecciones ?? []).map((l) => l.id as string);
-  const { data: progreso } =
-    leccionIds.length > 0
-      ? await ctx.supabase.from("aprendizaje_progreso_lecciones").select("app_user_id, leccion_id, completed_at").in("leccion_id", leccionIds)
-      : { data: [] };
-
-  const userIds = inscripciones.map((i) => i.app_user_id as string);
+/** Names and departments from the contacts directory (app_users.full_name is rarely filled in). */
+async function usuariosEstudiantes(userIds: string[]): Promise<Map<string, UsuarioEstudiante>> {
+  if (userIds.length === 0) return new Map();
   const admin = createAdminClient();
   const { data: users } = await admin.from("app_users").select("id, email, full_name").in("id", userIds);
   const emails = (users ?? []).map((u) => u.email as string).filter(Boolean);
@@ -131,7 +121,7 @@ export async function listEstudiantesCurso(cursoId: string): Promise<EstudianteA
       return [c.email, { nombre: `${c.first_name ?? ""} ${c.last_name ?? ""}`.trim(), departamento: dept?.name ?? null }];
     }),
   );
-  const usuarios = new Map<string, UsuarioEstudiante>(
+  return new Map(
     ((users ?? []) as { id: string; email: string; full_name: string | null }[]).map((u) => {
       const contacto = contactoPorEmail.get(u.email);
       return [
@@ -140,20 +130,70 @@ export async function listEstudiantesCurso(cursoId: string): Promise<EstudianteA
       ];
     }),
   );
+}
 
-  return avanceEstudiantes({
-    lecciones: (lecciones ?? []).map((l) => ({
-      id: l.id as string,
-      quiz:
-        l.eval_questions_per_attempt != null
-          ? { questionsPerAttempt: l.eval_questions_per_attempt as number, weight: (l.eval_weight as number | null) ?? 0 }
-          : null,
-    })),
-    inscripciones: inscripciones as { app_user_id: string; started_at: string; completed_at: string | null }[],
-    progreso: (progreso ?? []) as { app_user_id: string; leccion_id: string; completed_at: string }[],
-    intentos: (intentos ?? []) as { app_user_id: string; leccion_id: string | null; score: number | null; submitted_at: string | null }[],
-    usuarios,
-  });
+type Inscripcion = { curso_id: string; app_user_id: string; started_at: string; completed_at: string | null };
+type Progreso = { app_user_id: string; leccion_id: string; completed_at: string };
+type Intento = { curso_id: string; app_user_id: string; leccion_id: string | null; score: number | null; submitted_at: string | null };
+
+/**
+ * Every person enrolled in every course (enrolled = finished a lesson or
+ * started a quiz) with their progress, for Gestión › Avance de estudiantes.
+ * Progress is read with the manager's own client (RLS:
+ * aprendizaje_can_manage); only names come from the admin client.
+ */
+export async function listAvanceGeneral(): Promise<{ cursos: { id: string; titulo: string }[]; filas: AvanceFila[] }> {
+  const ctx = await managerClient();
+  if (!ctx) return { cursos: [], filas: [] };
+  const db = ctx.supabase;
+  const [{ data: cursos }, inscripciones, progreso, intentos] = await Promise.all([
+    db
+      .from("aprendizaje_cursos")
+      .select("id, title, aprendizaje_lecciones(id, eval_questions_per_attempt, eval_weight)")
+      .order("title"),
+    todasLasFilas<Inscripcion>((d, h) =>
+      db.from("aprendizaje_inscripciones").select("curso_id, app_user_id, started_at, completed_at").order("curso_id").order("app_user_id").range(d, h),
+    ),
+    todasLasFilas<Progreso>((d, h) =>
+      db.from("aprendizaje_progreso_lecciones").select("app_user_id, leccion_id, completed_at").order("leccion_id").order("app_user_id").range(d, h),
+    ),
+    todasLasFilas<Intento>((d, h) =>
+      db
+        .from("aprendizaje_intentos")
+        .select("curso_id, app_user_id, leccion_id, score, submitted_at")
+        .not("submitted_at", "is", null)
+        .order("id")
+        .range(d, h),
+    ),
+  ]);
+
+  const listaCursos = (cursos ?? []) as unknown as {
+    id: string;
+    title: string;
+    aprendizaje_lecciones: { id: string; eval_questions_per_attempt: number | null; eval_weight: number | null }[] | null;
+  }[];
+  const usuarios = await usuariosEstudiantes([...new Set(inscripciones.map((i) => i.app_user_id))]);
+
+  const filas: AvanceFila[] = [];
+  for (const curso of listaCursos) {
+    const delCurso = inscripciones.filter((i) => i.curso_id === curso.id);
+    if (delCurso.length === 0) continue;
+    const lecciones = (curso.aprendizaje_lecciones ?? []).map((l) => ({
+      id: l.id,
+      quiz: l.eval_questions_per_attempt != null ? { questionsPerAttempt: l.eval_questions_per_attempt, weight: l.eval_weight ?? 0 } : null,
+    }));
+    const leccionIds = new Set(lecciones.map((l) => l.id));
+    for (const f of avanceEstudiantes({
+      lecciones,
+      inscripciones: delCurso,
+      progreso: progreso.filter((p) => leccionIds.has(p.leccion_id)),
+      intentos: intentos.filter((i) => i.curso_id === curso.id),
+      usuarios,
+    })) {
+      filas.push({ ...f, cursoId: curso.id, cursoTitulo: curso.title });
+    }
+  }
+  return { cursos: listaCursos.map((c) => ({ id: c.id, titulo: c.title })), filas };
 }
 
 export async function getCursoGestion(cursoId: string): Promise<CursoDetail | null> {
