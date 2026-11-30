@@ -283,3 +283,55 @@ export async function sendGoservicesAssignedEmail(input: {
     html,
   });
 }
+
+// Messages in a ticket's conversation that someone hasn't seen ~5 minutes
+// after they were written (user, 2026-11-30). One email per batch: the
+// subject says plainly it's a GoServices ticket comment.
+export async function sendGoservicesComentariosEmail(input: {
+  to: string;
+  subject: string;
+  requestNumber: number;
+  typeLabel: string;
+  detalle: string;
+  mensajes: { autor: string; hora: string; texto: string; fotos: string | null }[];
+  url: string;
+}): Promise<void> {
+  const settings = await getEmailSettings();
+  const [transport, logoUrl] = await Promise.all([buildTransport(settings), fetchPlatformLogoUrl()]);
+
+  const detalle = input.detalle.length > 160 ? `${input.detalle.slice(0, 159)}…` : input.detalle;
+  const mensajesHtml = input.mensajes
+    .map(
+      (m) => `
+      <div style="margin:0 0 12px;padding:10px 14px;background:#f4f4f5;border-radius:10px;">
+        <p style="margin:0 0 4px;font-size:13px;color:#52525b;"><strong style="color:#18181b;">${escapeHtml(m.autor)}</strong> · ${escapeHtml(m.hora)}</p>
+        ${m.texto ? `<p style="margin:0;white-space:pre-wrap;">${escapeHtml(m.texto)}</p>` : ""}
+        ${m.fotos ? `<p style="margin:4px 0 0;font-size:13px;color:#036E6C;">${escapeHtml(m.fotos)}</p>` : ""}
+      </div>`,
+    )
+    .join("\n");
+
+  const html = buildBrandedEmailHtml({
+    title: input.mensajes.length === 1 ? "Nuevo comentario en tu ticket" : "Nuevos comentarios en tu ticket",
+    bodyHtml: `
+      <p style="margin:0 0 6px;">📌 <strong>Ticket GoServices #${input.requestNumber}</strong> · ${escapeHtml(input.typeLabel)}</p>
+      <p style="margin:0 0 18px;color:#52525b;white-space:pre-wrap;">${escapeHtml(detalle)}</p>
+      ${mensajesHtml}
+    `,
+    ctaText: "Ver conversación",
+    ctaUrl: input.url,
+    logoUrl,
+    footerText: "Te llega porque no habías visto estos comentarios. Correo generado automáticamente por Gente Sánchez Business.",
+  });
+
+  const text = [
+    `Ticket GoServices #${input.requestNumber} · ${input.typeLabel}`,
+    detalle,
+    "",
+    ...input.mensajes.map((m) => `${m.autor} (${m.hora}): ${[m.texto, m.fotos].filter(Boolean).join(" · ")}`),
+    "",
+    `Ver conversación: ${input.url}`,
+  ].join("\n");
+
+  await transport.sendMail({ from: fromAddress(settings), to: input.to, subject: input.subject, text, html });
+}

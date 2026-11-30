@@ -35,7 +35,18 @@ export async function GET(
         .eq("documento_drive_id", driveId)
         .eq("documento_item_id", itemId)
         .maybeSingle();
-  if (!fotoMatch && !documentoMatch) {
+  // Photos sent in the ticket's conversation (user, 2026-11-30): their RLS
+  // follows the message's, which follows the request's.
+  const { data: comentarioMatch } =
+    fotoMatch || documentoMatch
+      ? { data: null }
+      : await supabase
+          .from("goservices_comment_fotos")
+          .select("id")
+          .eq("drive_id", driveId)
+          .eq("item_id", itemId)
+          .maybeSingle();
+  if (!fotoMatch && !documentoMatch && !comentarioMatch) {
     return NextResponse.json({ error: "No autorizado" }, { status: 403 });
   }
 

@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { uploadToSharePoint } from "@/lib/sharepoint";
@@ -8,10 +9,20 @@ import {
   sendGoservicesStatusEmail,
   sendGoservicesNewRequestEmail,
   sendGoservicesAssignedEmail,
+  sendGoservicesComentariosEmail,
 } from "@/lib/sendGoservicesStatusEmail";
 import { sendPushToAppUsers } from "@/lib/sendPushNotification";
 import { getSiteUrl } from "@/lib/siteUrl";
 import { STATUS_LABELS, type GoservicesStatus } from "@/lib/goservicesStatus";
+import {
+  asuntoCorreoMensajes,
+  correoPendiente,
+  destinatariosMensaje,
+  enlaceTicket,
+  mensajesSinVer,
+  resumenMensaje,
+  textoFotos,
+} from "@/lib/goservicesAvisos";
 
 interface ActionResult {
   error?: string;
@@ -547,6 +558,11 @@ export async function listAssignableUsers(): Promise<AssignableUser[]> {
   );
 }
 
+export interface GoservicesCommentFoto {
+  driveId: string;
+  itemId: string;
+}
+
 export interface GoservicesCommentRow {
   id: string;
   authorEmail: string;
@@ -555,7 +571,23 @@ export interface GoservicesCommentRow {
   /** Written by whoever is looking (shown on the right, as "Tú"). */
   mine: boolean;
   body: string;
+  /** Photos attached as evidence (user, 2026-11-30). */
+  fotos: GoservicesCommentFoto[];
   createdAtLabel: string;
+}
+
+type FotosEmbebidas = { id: string; drive_id?: string; item_id?: string; created_at?: string }[] | null;
+
+// Dominican time: the server runs in UTC.
+function fechaHoraComentario(iso: string): string {
+  return new Date(iso).toLocaleString("es-DO", {
+    timeZone: "America/Santo_Domingo",
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
 }
 
 export async function listGoservicesComments(requestId: string): Promise<GoservicesCommentRow[]> {
@@ -565,10 +597,14 @@ export async function listGoservicesComments(requestId: string): Promise<Goservi
   } = await supabase.auth.getUser();
   const { data, error } = await supabase
     .from("goservices_request_comments")
-    .select("id, body, created_at, author_app_user_id")
+    .select("id, body, created_at, author_app_user_id, goservices_comment_fotos(id, drive_id, item_id, created_at)")
     .eq("request_id", requestId)
     .order("created_at", { ascending: true });
   if (error || !data) return [];
+
+  // Opening the conversation counts as having seen it: the email sent ~5
+  // minutes after a message skips whoever already did.
+  if (user) await marcarVisto(supabase, requestId, user.id);
 
   const authors = await buildAssignedMap(data.map((c) => c.author_app_user_id));
 
@@ -578,41 +614,229 @@ export async function listGoservicesComments(requestId: string): Promise<Goservi
     authorName: authors.get(c.author_app_user_id)?.name ?? null,
     mine: !!user && c.author_app_user_id === user.id,
     body: c.body,
-    // Dominican time: the server runs in UTC.
-    createdAtLabel: new Date(c.created_at).toLocaleString("es-DO", {
-      timeZone: "America/Santo_Domingo",
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-    }),
+    fotos: ((c.goservices_comment_fotos ?? []) as Required<NonNullable<FotosEmbebidas>[number]>[])
+      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+      .map((f) => ({ driveId: f.drive_id, itemId: f.item_id })),
+    createdAtLabel: fechaHoraComentario(c.created_at),
   }));
 }
 
-export async function addGoservicesComment(requestId: string, body: string): Promise<ActionResult> {
+async function marcarVisto(supabase: Awaited<ReturnType<typeof createClient>>, requestId: string, appUserId: string) {
+  await supabase
+    .from("goservices_comment_lecturas")
+    .upsert(
+      { request_id: requestId, app_user_id: appUserId, visto_at: new Date().toISOString() },
+      { onConflict: "request_id,app_user_id" },
+    );
+}
+
+/** Photos per message; they arrive already shrunk in the browser (comprimirImagen). */
+const MAX_FOTOS_MENSAJE = 5;
+const MAX_FOTO_MENSAJE_BYTES = 4 * 1024 * 1024;
+
+/**
+ * How long the email waits before checking who still hasn't seen a message.
+ * The user asked for 5 minutes; the free Vercel plan stops a function at
+ * 300 s (see maxDuration on the GoServices pages), so it waits 4.5.
+ */
+const ESPERA_CORREO_MS = 270_000;
+
+export async function addGoservicesComment(requestId: string, body: string, fotos: File[] = []): Promise<ActionResult> {
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return { error: "No autorizado" };
-  if (!body.trim()) return { error: "El comentario no puede estar vacío" };
+  const fotosValidas = fotos.filter((f) => f.size > 0);
+  if (!body.trim() && fotosValidas.length === 0) return { error: "Escribe un comentario o adjunta una foto" };
+  if (fotosValidas.length > MAX_FOTOS_MENSAJE) {
+    return { error: `Puedes adjuntar hasta ${MAX_FOTOS_MENSAJE} fotos por mensaje` };
+  }
+  for (const f of fotosValidas) {
+    if (!ALLOWED_PHOTO_TYPES[f.type]) return { error: "Las fotos deben ser JPG, PNG o WEBP" };
+    if (f.size > MAX_FOTO_MENSAJE_BYTES) return { error: "Una de las fotos pesa demasiado" };
+  }
 
-  const { error } = await supabase.from("goservices_request_comments").insert({
-    request_id: requestId,
-    author_app_user_id: user.id,
-    body: body.trim(),
-  });
-  if (error) {
+  const { data: comment, error } = await supabase
+    .from("goservices_request_comments")
+    .insert({ request_id: requestId, author_app_user_id: user.id, body: body.trim() })
+    .select("id")
+    .single();
+  if (error || !comment) {
     return {
-      error: error.message.includes("row-level security") ? "No puedes comentar en esta solicitud." : error.message,
+      error: error?.message.includes("row-level security")
+        ? "No puedes comentar en esta solicitud."
+        : (error?.message ?? "No se pudo enviar el comentario"),
     };
   }
+
+  if (fotosValidas.length > 0) {
+    // Without its photos the message would be misleading: take it back.
+    const deshacer = () => createAdminClient().from("goservices_request_comments").delete().eq("id", comment.id);
+    const subidas: { comment_id: string; drive_id: string; item_id: string }[] = [];
+    for (const [i, f] of fotosValidas.entries()) {
+      const nombre = `goservices-comentario-${comment.id}-${i + 1}.${ALLOWED_PHOTO_TYPES[f.type]}`;
+      const result = await uploadAttachment(new File([f], nombre, { type: f.type }), ALLOWED_PHOTO_TYPES);
+      if (result.error || !result.driveId || !result.itemId) {
+        await deshacer();
+        return { error: result.error ?? "No se pudo subir la foto" };
+      }
+      subidas.push({ comment_id: comment.id, drive_id: result.driveId, item_id: result.itemId });
+    }
+    const { error: fotosError } = await supabase.from("goservices_comment_fotos").insert(subidas);
+    if (fotosError) {
+      await deshacer();
+      return { error: "No se pudieron guardar las fotos" };
+    }
+  }
+
+  // Whoever writes has seen the conversation up to here.
+  await marcarVisto(supabase, requestId, user.id);
+
+  try {
+    await avisarMensaje(comment.id, "push");
+  } catch (err) {
+    console.error("Failed to push goservices comment notice:", err);
+  }
+  // The email waits and then goes only to those who still haven't opened
+  // the conversation.
+  after(async () => {
+    await new Promise((resolve) => setTimeout(resolve, ESPERA_CORREO_MS));
+    try {
+      await avisarMensaje(comment.id, "correo");
+    } catch (err) {
+      console.error("Failed to email goservices comment notice:", err);
+    }
+  });
 
   revalidatePath("/solicitudes/goservices");
   revalidatePath("/solicitudes/goservices/asignadas");
   revalidatePath("/goservices");
   return {};
+}
+
+/** Active gestores of GoServices (can_authorize), without Super Admin, like the new-request notice. */
+async function gestoresGoservices(admin: ReturnType<typeof createAdminClient>): Promise<string[]> {
+  const { data: module } = await admin.from("modules").select("id").eq("key", "goservices").single();
+  if (!module?.id) return [];
+  const { data: perfiles } = await admin
+    .from("role_profile_permissions")
+    .select("role_profile_id, role_profiles!inner(name)")
+    .eq("module_id", module.id)
+    .eq("can_authorize", true)
+    .neq("role_profiles.name", "Super Admin");
+  const ids = (perfiles ?? []).map((p: { role_profile_id: string }) => p.role_profile_id);
+  if (ids.length === 0) return [];
+  const { data: usuarios } = await admin.from("app_users").select("id").in("role_profile_id", ids).eq("status", "active");
+  return (usuarios ?? []).map((u: { id: string }) => u.id);
+}
+
+interface MensajeAviso {
+  id: string;
+  author_app_user_id: string;
+  body: string;
+  created_at: string;
+  goservices_comment_fotos: FotosEmbebidas;
+}
+
+// Push right away to everyone in the ticket but the author; or, minutes
+// later, the email to those who still haven't opened the conversation.
+async function avisarMensaje(commentId: string, via: "push" | "correo"): Promise<void> {
+  const admin = createAdminClient();
+  const { data: comment } = await admin
+    .from("goservices_request_comments")
+    .select("request_id")
+    .eq("id", commentId)
+    .maybeSingle();
+  if (!comment) return;
+  const [{ data: request }, { data: filas }] = await Promise.all([
+    admin
+      .from("goservices_requests")
+      .select("id, request_number, requester_app_user_id, assigned_app_user_id, request_type, categoria, tipo_mensajeria, detalle")
+      .eq("id", comment.request_id)
+      .maybeSingle(),
+    admin
+      .from("goservices_request_comments")
+      .select("id, author_app_user_id, body, created_at, goservices_comment_fotos(id)")
+      .eq("request_id", comment.request_id)
+      .order("created_at", { ascending: true }),
+  ]);
+  const mensajes = (filas ?? []) as MensajeAviso[];
+  const mensaje = mensajes.find((m) => m.id === commentId);
+  if (!request || !mensaje) return;
+
+  const destinatarios = destinatariosMensaje({
+    autorId: mensaje.author_app_user_id,
+    solicitanteId: request.requester_app_user_id,
+    asignadoId: request.assigned_app_user_id,
+    comentaristas: [...new Set(mensajes.map((m) => m.author_app_user_id))],
+    gestores: request.assigned_app_user_id ? [] : await gestoresGoservices(admin),
+  });
+  if (destinatarios.length === 0) return;
+
+  const autores = await buildAssignedMap(mensajes.map((m) => m.author_app_user_id));
+  const nombre = (id: string) => autores.get(id)?.name ?? autores.get(id)?.email.split("@")[0] ?? "Alguien";
+  const nFotos = (m: MensajeAviso) => m.goservices_comment_fotos?.length ?? 0;
+  const siteUrl = await getSiteUrl();
+
+  if (via === "push") {
+    const resumen = resumenMensaje(mensaje.body, nFotos(mensaje));
+    await Promise.all(
+      destinatarios.map((d) =>
+        sendPushToAppUsers([d.appUserId], {
+          title: `Nuevo mensaje en el ticket #${request.request_number}`,
+          body: `${nombre(mensaje.author_app_user_id)}: ${resumen}`,
+          url: enlaceTicket(d.rol, siteUrl, request.id),
+        }),
+      ),
+    );
+    return;
+  }
+
+  const ids = destinatarios.map((d) => d.appUserId);
+  const [{ data: lecturas }, { data: usuarios }] = await Promise.all([
+    admin
+      .from("goservices_comment_lecturas")
+      .select("app_user_id, visto_at, correo_at")
+      .eq("request_id", request.id)
+      .in("app_user_id", ids),
+    admin.from("app_users").select("id, email").in("id", ids),
+  ]);
+  const lecturaDe = new Map(
+    ((lecturas ?? []) as { app_user_id: string; visto_at: string | null; correo_at: string | null }[]).map((l) => [
+      l.app_user_id,
+      l,
+    ]),
+  );
+  const correoDe = new Map(((usuarios ?? []) as { id: string; email: string }[]).map((u) => [u.id, u.email]));
+
+  for (const d of destinatarios) {
+    const lectura = lecturaDe.get(d.appUserId);
+    const to = correoDe.get(d.appUserId);
+    if (!to || !correoPendiente(mensaje.created_at, lectura)) continue;
+    const sinVer = mensajesSinVer(mensajes, d.appUserId, lectura);
+    if (sinVer.length === 0) continue;
+    await sendGoservicesComentariosEmail({
+      to,
+      subject: asuntoCorreoMensajes(request.request_number, sinVer.length),
+      requestNumber: request.request_number,
+      typeLabel: typeLabel(request),
+      detalle: request.detalle,
+      mensajes: sinVer.map((m) => ({
+        autor: nombre(m.author_app_user_id),
+        hora: fechaHoraComentario(m.created_at),
+        texto: m.body,
+        fotos: nFotos(m) > 0 ? textoFotos(nFotos(m)) : null,
+      })),
+      url: enlaceTicket(d.rol, siteUrl, request.id),
+    });
+    await admin
+      .from("goservices_comment_lecturas")
+      .upsert(
+        { request_id: request.id, app_user_id: d.appUserId, correo_at: new Date().toISOString() },
+        { onConflict: "request_id,app_user_id" },
+      );
+  }
 }
 
 export async function updateGoservicesRequestStatus(

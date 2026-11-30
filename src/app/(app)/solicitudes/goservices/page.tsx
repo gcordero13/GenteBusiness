@@ -6,6 +6,10 @@ import { GoservicesRefreshButton } from "./GoservicesRefreshButton";
 import { GoservicesTicketExplorer } from "./GoservicesTicketExplorer";
 import { GoservicesPageHeader } from "./GoservicesPageHeader";
 
+// The conversation's email notice waits ~5 minutes after a message is sent
+// (after() in addGoservicesComment); 300 s is the free Vercel plan's limit.
+export const maxDuration = 300;
+
 export default async function GoservicesRequestsPage() {
   const supabase = await createClient();
   const { data: flagsRows } = await supabase.rpc("get_my_module_permissions", { p_module_key: "goservices" });

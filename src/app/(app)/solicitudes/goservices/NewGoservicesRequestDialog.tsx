@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { comprimirImagen } from "@/lib/comprimirImagen";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -126,7 +127,8 @@ export function NewGoservicesRequestDialog() {
         contactoTelefono: requestType === "mensajeria" ? contactoTelefono : undefined,
         contactoDireccion: requestType === "mensajeria" ? contactoDireccion : undefined,
         detalle,
-        foto,
+        // Shrunk in the browser: a phone photo goes from ~4 MB to a few hundred KB.
+        foto: foto ? await comprimirImagen(foto) : null,
         documento,
       });
       if (result.error) {
