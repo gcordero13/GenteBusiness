@@ -1,0 +1,150 @@
+import "server-only";
+import nodemailer from "nodemailer";
+import { lookup } from "node:dns/promises";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { buildBrandedEmailHtml } from "@/lib/emailTemplates";
+
+// Emails of the IT inventory (user, 2026-12-01): an act waiting for the
+// person's signature, and the daily list of inactive people who still hold
+// equipment. Same SMTP setup as the other notification emails.
+
+interface EmailSettings {
+  smtp_host: string;
+  smtp_port: number;
+  smtp_user: string;
+  smtp_pass: string;
+  smtp_sender_name: string | null;
+  smtp_admin_email: string | null;
+}
+
+async function getEmailSettings(): Promise<EmailSettings> {
+  const admin = createAdminClient();
+  const { data, error } = await admin.from("email_settings").select("*").eq("id", true).single();
+  if (error || !data || !data.smtp_host) {
+    throw new Error("Configuración SMTP incompleta");
+  }
+  return data as EmailSettings;
+}
+
+// Office365's SMTP host can resolve to an IPv6 address this host can't
+// route to; connect to its IPv4 address while validating the real name.
+async function resolveConnectHost(host: string): Promise<string> {
+  try {
+    const { address } = await lookup(host, { family: 4 });
+    return address;
+  } catch {
+    return host;
+  }
+}
+
+async function buildTransport(settings: EmailSettings) {
+  const connectHost = await resolveConnectHost(settings.smtp_host);
+  return nodemailer.createTransport({
+    host: connectHost,
+    port: settings.smtp_port,
+    secure: settings.smtp_port === 465,
+    auth: { user: settings.smtp_user, pass: settings.smtp_pass },
+    tls: { servername: settings.smtp_host },
+  });
+}
+
+function fromAddress(settings: EmailSettings): string {
+  const name = settings.smtp_sender_name ?? "Gente Sánchez Business";
+  const address = settings.smtp_admin_email ?? settings.smtp_user;
+  return `${name} <${address}>`;
+}
+
+async function fetchPlatformLogoUrl(): Promise<string | null> {
+  try {
+    const admin = createAdminClient();
+    const { data } = await admin.from("platform_settings").select("logo_url").eq("id", true).maybeSingle();
+    return data?.logo_url ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+const PIE = "Correo generado automáticamente por Gente Sánchez Business · Inventario de TI.";
+
+export async function sendActaParaFirmarEmail(input: {
+  to: string;
+  nombre: string;
+  numero: string;
+  tecnico: string;
+  equipos: { etiqueta: string; nombre: string }[];
+  url: string;
+}): Promise<void> {
+  const settings = await getEmailSettings();
+  const [transport, logoUrl] = await Promise.all([buildTransport(settings), fetchPlatformLogoUrl()]);
+  const lista = input.equipos
+    .map((e) => `<li style="margin:0 0 4px;"><strong>${escapeHtml(e.nombre)}</strong> · ${escapeHtml(e.etiqueta)}</li>`)
+    .join("");
+
+  const html = buildBrandedEmailHtml({
+    title: "Tienes un acuse de entrega por firmar",
+    bodyHtml: `
+      <p style="margin:0 0 12px;">Hola, ${escapeHtml(input.nombre)}. ${escapeHtml(input.tecnico)}, del Departamento de Tecnología, te entregó estos equipos:</p>
+      <ul style="margin:0 0 14px;padding-left:20px;">${lista}</ul>
+      <p style="margin:0;">Revisa el acuse <strong>${escapeHtml(input.numero)}</strong> y fírmalo desde la plataforma para confirmar que los recibiste.</p>
+    `,
+    ctaText: "Ver y firmar el acuse",
+    ctaUrl: input.url,
+    logoUrl,
+    footerText: PIE,
+  });
+
+  await transport.sendMail({
+    from: fromAddress(settings),
+    to: input.to,
+    subject: `Inventario TI · Acuse de entrega por firmar ${input.numero}`,
+    text: `Hola, ${input.nombre}. ${input.tecnico} te entregó: ${input.equipos.map((e) => `${e.nombre} (${e.etiqueta})`).join(", ")}.\nFirma el acuse ${input.numero}: ${input.url}`,
+    html,
+  });
+}
+
+export async function sendInactivosEmail(input: {
+  to: string[];
+  personas: { texto: string; equipos: string[] }[];
+  url: string;
+}): Promise<void> {
+  if (input.to.length === 0 || input.personas.length === 0) return;
+  const settings = await getEmailSettings();
+  const [transport, logoUrl] = await Promise.all([buildTransport(settings), fetchPlatformLogoUrl()]);
+  const bloques = input.personas
+    .map(
+      (p) => `
+      <div style="margin:0 0 12px;padding:10px 14px;background:#fdf3e3;border-radius:10px;">
+        <p style="margin:0 0 4px;font-weight:bold;color:#18181b;">${escapeHtml(p.texto)}</p>
+        <p style="margin:0;font-size:13px;color:#52525b;">${p.equipos.map(escapeHtml).join(" · ")}</p>
+      </div>`,
+    )
+    .join("");
+
+  const html = buildBrandedEmailHtml({
+    title: "Equipos por retirar de usuarios inactivos",
+    bodyHtml: `
+      ${bloques}
+      <p style="margin:12px 0 0;font-size:13px;color:#52525b;">Este recordatorio llega cada día a las 8:00 a. m. hasta que los equipos se retiren.</p>
+    `,
+    ctaText: "Abrir Inventario de TI",
+    ctaUrl: input.url,
+    logoUrl,
+    footerText: PIE,
+  });
+
+  await Promise.all(
+    input.to.map((to) =>
+      transport.sendMail({
+        from: fromAddress(settings),
+        to,
+        subject: `Inventario TI · Equipos por retirar (${input.personas.length})`,
+        text: `${input.personas.map((p) => `${p.texto}: ${p.equipos.join(", ")}`).join("\n")}\n\n${input.url}`,
+        html,
+      }),
+    ),
+  );
+}
