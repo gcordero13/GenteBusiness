@@ -1,0 +1,86 @@
+import { NextResponse } from "next/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { getSiteUrl } from "@/lib/siteUrl";
+import { sendVentaEmail } from "@/lib/sendInventarioEmail";
+
+// Venta de activos (2026-12-01): daily 8:05 a. m. notice (vercel.json cron,
+// 12:05 UTC) to TI (can_edit on venta_activos) of the open publications that
+// reached their closing date, once each (cierre_avisado_at). Vercel calls it
+// with `Authorization: Bearer $CRON_SECRET`; anything else is refused.
+export async function GET(request: Request) {
+  const secreto = process.env.CRON_SECRET;
+  if (!secreto || request.headers.get("authorization") !== `Bearer ${secreto}`) {
+    return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+  }
+
+  const admin = createAdminClient();
+  const hoy = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Santo_Domingo" }).format(new Date());
+  const { data: filas, error } = await admin
+    .from("venta_publicaciones")
+    .select("id, numero, cierra_el, inv_activos!activo_id(etiqueta, nombre, modelo)")
+    .eq("estado", "abierta")
+    .lte("cierra_el", hoy)
+    .is("cierre_avisado_at", null)
+    .order("cierra_el");
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  const pubs = (filas ?? []) as unknown as {
+    id: string;
+    numero: string;
+    cierra_el: string;
+    inv_activos: { etiqueta: string; nombre: string; modelo: string | null } | null;
+  }[];
+  if (pubs.length === 0) return NextResponse.json({ enviados: 0 });
+
+  const { data: sols } = await admin
+    .from("venta_solicitudes")
+    .select("publicacion_id")
+    .in("publicacion_id", pubs.map((p) => p.id))
+    .eq("estado", "activa");
+  const interesados = new Map<string, number>();
+  for (const s of (sols ?? []) as { publicacion_id: string }[]) interesados.set(s.publicacion_id, (interesados.get(s.publicacion_id) ?? 0) + 1);
+
+  // Recipients: active users whose profile manages sales (can_edit).
+  const { data: modulo } = await admin.from("modules").select("id").eq("key", "venta_activos").maybeSingle();
+  const { data: perfiles } = modulo
+    ? await admin.from("role_profile_permissions").select("role_profile_id").eq("module_id", modulo.id).eq("can_edit", true)
+    : { data: [] };
+  const perfilIds = ((perfiles ?? []) as { role_profile_id: string }[]).map((p) => p.role_profile_id);
+  const { data: usuarios } = perfilIds.length
+    ? await admin.from("app_users").select("email").in("role_profile_id", perfilIds).eq("status", "active")
+    : { data: [] };
+  const para = ((usuarios ?? []) as { email: string | null }[]).map((u) => u.email ?? "").filter(Boolean);
+  // Nobody to tell yet: keep them unmarked so the notice goes out once someone can act.
+  if (para.length === 0) return NextResponse.json({ enviados: 0, publicaciones: pubs.length });
+
+  const lineas = pubs.map((p) => {
+    const a = p.inv_activos;
+    const equipo = a ? (a.modelo && !a.nombre.toLowerCase().includes(a.modelo.toLowerCase()) ? `${a.nombre} ${a.modelo}` : a.nombre) : "Equipo";
+    const n = interesados.get(p.id) ?? 0;
+    return `${p.numero} · ${equipo}${a ? ` (${a.etiqueta})` : ""} · cerró el ${p.cierra_el} · ${n} ${n === 1 ? "interesado" : "interesados"}`;
+  });
+
+  try {
+    await sendVentaEmail({
+      to: para,
+      asunto: `Publicaciones en fecha de cierre (${pubs.length})`,
+      titulo: "Llegaron a la fecha de cierre",
+      parrafos: [
+        "Llegaron a la fecha de cierre:",
+        ...lineas,
+        "Adjudica o sortea las que tienen interesados, o retira las que no.",
+      ],
+      ctaTexto: "Abrir Venta de activos",
+      url: `${await getSiteUrl()}/venta-activos?tab=solicitudes`,
+    });
+  } catch (err) {
+    console.error("Venta de activos: no se pudo enviar el aviso de cierre:", err);
+    return NextResponse.json({ error: "No se pudo enviar el correo" }, { status: 500 });
+  }
+
+  await admin
+    .from("venta_publicaciones")
+    .update({ cierre_avisado_at: new Date().toISOString() })
+    .in("id", pubs.map((p) => p.id))
+    .is("cierre_avisado_at", null);
+  return NextResponse.json({ enviados: para.length, publicaciones: pubs.length });
+}

@@ -9,7 +9,10 @@ export type EstadoActivo =
   | "en_reparacion"
   | "danado"
   | "robado"
-  | "archivado";
+  | "archivado"
+  // Venta de activos (2026-12-01): only that module moves an asset into these.
+  | "publicado"
+  | "vendido";
 
 export type EstadoActa = "pendiente" | "firmado";
 export type TipoActa = "entrega" | "devolucion";

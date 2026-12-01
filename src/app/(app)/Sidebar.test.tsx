@@ -65,6 +65,14 @@ describe("Sidebar", () => {
     expect(clases).toContain("md:left-full");
   });
 
+  it("shows Venta de activos as a module of its own only with its permission", () => {
+    const { unmount } = render(<Sidebar email="ana@example.com" {...PERMISOS} onLogout={vi.fn()} />);
+    expect(screen.queryByRole("link", { name: "Venta de activos" })).not.toBeInTheDocument();
+    unmount();
+    render(<Sidebar email="ana@example.com" {...PERMISOS} canViewVentaActivos onLogout={vi.fn()} />);
+    expect(screen.getByRole("link", { name: "Venta de activos" }).getAttribute("href")).toBe("/venta-activos");
+  });
+
   it("picks the most specific link when several match", () => {
     pathname = "/solicitudes/goservices/123";
     render(<Sidebar email="ana@example.com" {...PERMISOS} onLogout={vi.fn()} />);

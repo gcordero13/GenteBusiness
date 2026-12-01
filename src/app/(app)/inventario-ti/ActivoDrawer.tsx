@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertTriangle, FileText, LogIn, LogOut, Pencil, Printer } from "lucide-react";
+import { AlertTriangle, FileText, LogIn, LogOut, Pencil, Printer, Tag } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
@@ -14,6 +14,9 @@ import { ReportarIncidenteDialog } from "./incidentes/ReportarIncidenteDialog";
 
 // Only equipment in use or on hand can be reported (the server checks the same).
 const REPORTABLES = new Set(["asignado", "disponible", "en_reparacion", "pendiente"]);
+// Venta de activos (user, 2026-12-01): what may be offered to employees. Only
+// the link is shown here; the sale page checks the permission and eligibility.
+const VENDIBLES = new Set(["disponible", "archivado", "danado"]);
 
 function Seccion({ titulo, children }: { titulo: string; children: React.ReactNode }) {
   return (
@@ -164,6 +167,15 @@ export function ActivoDrawer({
                 <AlertTriangle className="size-4" />
                 Reportar daño / robo / pérdida
               </Button>
+            )}
+            {VENDIBLES.has(activo.estado) && !activo.contactoId && !activo.puesto && (
+              <a
+                href={`/venta-activos?tab=publicar&activo=${activo.id}`}
+                className="inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[0.8rem] font-medium hover:bg-muted"
+              >
+                <Tag className="size-4" aria-hidden />
+                Publicar para venta a empleados
+              </a>
             )}
           </div>
 

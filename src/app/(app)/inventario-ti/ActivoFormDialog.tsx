@@ -119,7 +119,7 @@ export function ActivoFormDialog({
         imei2: f.imei2,
         empresaId: f.empresaId || null,
         ubicacionId: f.ubicacionId || null,
-        estado: asignado ? undefined : f.estado,
+        estado: asignado || activo?.estado === "publicado" || activo?.estado === "vendido" ? undefined : f.estado,
         fechaCompra: f.fechaCompra || null,
         costo,
         garantiaMeses,
@@ -175,10 +175,12 @@ export function ActivoFormDialog({
           <Campo etiqueta="Estado">
             {asignado ? (
               <p className="flex h-9 items-center text-sm text-muted-foreground">Asignado · se cambia al retirarlo</p>
+            ) : activo?.estado === "publicado" || activo?.estado === "vendido" ? (
+              <p className="flex h-9 items-center text-sm text-muted-foreground">{ESTADOS[activo.estado].label} · se gestiona en Venta de activos</p>
             ) : (
               <select className={CAMPO} value={f.estado} onChange={poner("estado")}>
                 {(Object.keys(ESTADOS) as EstadoActivo[])
-                  .filter((e) => e !== "asignado")
+                  .filter((e) => e !== "asignado" && e !== "publicado" && e !== "vendido")
                   .map((e) => (
                     <option key={e} value={e}>
                       {ESTADOS[e].label}

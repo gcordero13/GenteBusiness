@@ -30,6 +30,7 @@ import {
   Settings,
   ShieldCheck,
   ShoppingCart,
+  Tag,
   Target,
   Truck,
   UserCircle,
@@ -182,6 +183,7 @@ export function Sidebar({
   canViewAprendizaje,
   canViewInventarioTi = false,
   canAuthorizeInventarioTi = false,
+  canViewVentaActivos = false,
   onLogout,
   onNavigate,
 }: {
@@ -211,6 +213,8 @@ export function Sidebar({
   canViewInventarioTi?: boolean;
   /** Recursos Humanos: approves payroll charges for damaged / lost IT equipment. */
   canAuthorizeInventarioTi?: boolean;
+  /** Venta de activos a empleados: any of Ver / Editar / Autorizar on venta_activos. */
+  canViewVentaActivos?: boolean;
   onLogout: () => Promise<void>;
   onNavigate?: () => void;
 }) {
@@ -288,6 +292,9 @@ export function Sidebar({
   const mainLinksAfterMaintenance: NavLink[] = [
     { href: "/planificacion", label: "Proyectos", icon: Target },
     ...(canViewAprendizaje ? [{ href: "/aprendizaje", label: "Aprende", icon: GraduationCap }] : []),
+    // A module of its own (not under Mantenimientos): every employee may
+    // browse and buy, not only TI.
+    ...(canViewVentaActivos ? [{ href: "/venta-activos", label: "Venta de activos", icon: Tag }] : []),
     ...(canManageUsers ? [{ href: "/users", label: "Usuarios", icon: Users }] : []),
   ];
 

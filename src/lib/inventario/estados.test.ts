@@ -11,6 +11,8 @@ describe("ESTADOS", () => {
       danado: { label: "Dañado", tono: "bad" },
       robado: { label: "Robado / Perdido", tono: "bad" },
       archivado: { label: "Archivado", tono: "grey" },
+      publicado: { label: "Publicado en venta", tono: "warn" },
+      vendido: { label: "Vendido", tono: "grey" },
     });
   });
 

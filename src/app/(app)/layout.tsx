@@ -69,6 +69,11 @@ export default async function AppLayout({
       canViewAprendizaje={canViewAprendizaje}
       canViewInventarioTi={Boolean(permissions.get("inventario_ti")?.can_view)}
       canAuthorizeInventarioTi={Boolean(permissions.get("inventario_ti")?.can_authorize)}
+      canViewVentaActivos={Boolean(
+        permissions.get("venta_activos")?.can_view ||
+          permissions.get("venta_activos")?.can_edit ||
+          permissions.get("venta_activos")?.can_authorize,
+      )}
       onLogout={logout}
     >
       <PushNotificationManager />

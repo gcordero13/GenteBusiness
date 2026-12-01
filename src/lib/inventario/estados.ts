@@ -12,6 +12,8 @@ export const ESTADOS: Record<EstadoActivo, { label: string; tono: Tono }> = {
   danado: { label: "Dañado", tono: "bad" },
   robado: { label: "Robado / Perdido", tono: "bad" },
   archivado: { label: "Archivado", tono: "grey" },
+  publicado: { label: "Publicado en venta", tono: "warn" },
+  vendido: { label: "Vendido", tono: "grey" },
 };
 
 /** Where returned equipment can go (Retirar equipos / Recibir); the warehouse is the usual one, so it's first. */

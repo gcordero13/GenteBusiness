@@ -13,14 +13,15 @@ type Supabase = Awaited<ReturnType<typeof createClient>>;
  * query just leaves its line out instead of breaking the home page.
  */
 export async function cargarPendientes(supabase: Supabase, userId: string, hoyIso: string): Promise<PendienteInicio[]> {
-  const [tareas, vacaciones, reportes, cursos, inventario] = await Promise.all([
+  const [tareas, vacaciones, reportes, cursos, inventario, venta] = await Promise.all([
     contarTareas(supabase, userId, hoyIso),
     contarVacaciones(supabase, userId),
     contarReportes(supabase),
     contarCursos(supabase, userId),
     contarInventario(supabase),
+    contarVenta(supabase),
   ]);
-  return [tareas, vacaciones, reportes, cursos, ...inventario].filter((p): p is PendienteInicio => p !== null && p.n > 0);
+  return [tareas, vacaciones, reportes, cursos, ...inventario, ...venta].filter((p): p is PendienteInicio => p !== null && p.n > 0);
 }
 
 async function contarTareas(supabase: Supabase, userId: string, hoyIso: string): Promise<PendienteInicio | null> {
@@ -121,4 +122,35 @@ async function contarInventario(supabase: Supabase): Promise<PendienteInicio[]> 
       href: "/inventario-ti/incidentes",
     },
   ];
+}
+
+// Venta de activos (2026-12-01): open publications past their closing date
+// with requests, for TI to award; sales waiting for approval, for approvers.
+// Until its migration runs the rpc is missing and nothing is shown.
+async function contarVenta(supabase: Supabase): Promise<PendienteInicio[]> {
+  try {
+    const { data, error } = await supabase.rpc("venta_resumen_campana");
+    const fila = (data as { por_adjudicar: number; por_aprobar: number }[] | null)?.[0];
+    if (error || !fila) return [];
+    return [
+      {
+        clave: "venta-adjudicar",
+        titulo: fila.por_adjudicar === 1 ? "Publicación por adjudicar" : "Publicaciones por adjudicar",
+        n: fila.por_adjudicar ?? 0,
+        nota: "Venta de activos · llegaron a la fecha de cierre",
+        alerta: true,
+        href: "/venta-activos?tab=solicitudes",
+      },
+      {
+        clave: "venta-aprobar",
+        titulo: fila.por_aprobar === 1 ? "Venta por aprobar" : "Ventas por aprobar",
+        n: fila.por_aprobar ?? 0,
+        nota: "Venta de activos",
+        alerta: false,
+        href: "/venta-activos?tab=ventas",
+      },
+    ];
+  } catch {
+    return [];
+  }
 }

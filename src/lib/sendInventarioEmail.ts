@@ -189,3 +189,42 @@ export async function sendCobroPorAprobarEmail(input: {
     ),
   );
 }
+
+// Venta de activos (2026-12-01): one generic notice (request received,
+// awarded or not, installments changed, publications at their closing date…)
+// with the same branded template. Plain-text paragraphs, escaped here.
+export async function sendVentaEmail(input: {
+  to: string | string[];
+  /** Appended to "Venta de activos · ". */
+  asunto: string;
+  titulo: string;
+  parrafos: string[];
+  ctaTexto: string;
+  url: string;
+}): Promise<void> {
+  const destinos = (Array.isArray(input.to) ? input.to : [input.to]).filter((d) => !!d && d.includes("@"));
+  if (destinos.length === 0) return;
+  const settings = await getEmailSettings();
+  const [transport, logoUrl] = await Promise.all([buildTransport(settings), fetchPlatformLogoUrl()]);
+  const html = buildBrandedEmailHtml({
+    title: input.titulo,
+    bodyHtml: input.parrafos
+      .map((p, i) => `<p style="margin:0 0 ${i === input.parrafos.length - 1 ? 0 : 12}px;">${escapeHtml(p)}</p>`)
+      .join(""),
+    ctaText: input.ctaTexto,
+    ctaUrl: input.url,
+    logoUrl,
+    footerText: "Correo generado automáticamente por Gente Sánchez Business · Venta de activos.",
+  });
+  await Promise.all(
+    destinos.map((to) =>
+      transport.sendMail({
+        from: fromAddress(settings),
+        to,
+        subject: `Venta de activos · ${input.asunto}`,
+        text: `${input.parrafos.join("\n\n")}\n\n${input.url}`,
+        html,
+      }),
+    ),
+  );
+}

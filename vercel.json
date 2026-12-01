@@ -1,3 +1,6 @@
 {
-  "crons": [{ "path": "/api/cron/inventario-inactivos", "schedule": "0 12 * * *" }]
+  "crons": [
+    { "path": "/api/cron/inventario-inactivos", "schedule": "0 12 * * *" },
+    { "path": "/api/cron/venta-cierres", "schedule": "5 12 * * *" }
+  ]
 }

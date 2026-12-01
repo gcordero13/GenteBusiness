@@ -153,6 +153,7 @@ interface Existente {
   etiqueta: string;
   contacto_id: string | null;
   puesto: string | null;
+  estado: EstadoActivo;
 }
 
 export async function importarActivos(
@@ -193,7 +194,7 @@ export async function importarActivos(
   let existentes: Existente[];
   try {
     existentes = await todas<Existente>((d, h) =>
-      admin.from("inv_activos").select("id, etiqueta, contacto_id, puesto").order("id").range(d, h),
+      admin.from("inv_activos").select("id, etiqueta, contacto_id, puesto, estado").order("id").range(d, h),
     );
   } catch (e) {
     return { error: e instanceof Error ? e.message : "No se pudo leer el inventario." };
@@ -261,7 +262,8 @@ export async function importarActivos(
       // The holder of an asset changes only through acts (entregar/retirar),
       // so an asset someone already holds keeps its state and holder; a free
       // one takes the file's state and, when it brings one, its holder.
-      const libre = !existente.contacto_id && !existente.puesto;
+      // On sale or sold: Venta de activos owns its state (2026-12-01).
+      const libre = !existente.contacto_id && !existente.puesto && existente.estado !== "publicado" && existente.estado !== "vendido";
       let nuevoTitular: string | null = null;
       if (libre) {
         if (asignado) {

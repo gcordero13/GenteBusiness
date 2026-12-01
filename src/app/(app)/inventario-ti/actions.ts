@@ -516,6 +516,10 @@ export async function guardarActivo(input: ActivoInput): Promise<Resultado & { i
     const asignado = actual.estado === "asignado";
     // The state of a held asset changes only by retiring it.
     if (input.estado && input.estado !== actual.estado) {
+      // Venta de activos owns "Publicado en venta" and "Vendido": only it moves an asset in or out of them.
+      if (actual.estado === "publicado" || actual.estado === "vendido") {
+        return { error: "Este equipo está en Venta de activos: su estado se cambia desde ese módulo." };
+      }
       if (asignado || input.estado === "asignado" || !ESTADOS_VALIDOS.includes(input.estado)) {
         return { error: "Para cambiar el estado de un equipo asignado, primero retíralo." };
       }

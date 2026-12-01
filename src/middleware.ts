@@ -38,7 +38,9 @@ export async function middleware(request: NextRequest) {
     request.nextUrl.pathname.startsWith("/plan-de-pagos") ||
     // Public check behind the Aprendizaje certificate's QR.
     request.nextUrl.pathname.startsWith("/certificados/") ||
-    request.nextUrl.pathname.startsWith("/api/attendance");
+    request.nextUrl.pathname.startsWith("/api/attendance") ||
+    // Vercel crons carry no session; each route checks `Bearer $CRON_SECRET`.
+    request.nextUrl.pathname.startsWith("/api/cron/");
 
   if (!user && !isAuthRoute) {
     const loginUrl = new URL("/login", request.url);

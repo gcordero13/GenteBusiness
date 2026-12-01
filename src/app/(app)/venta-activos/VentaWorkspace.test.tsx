@@ -1,0 +1,303 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { DatosVenta, Interesado, PublicacionAdmin, PublicacionCatalogo, VentaResumen } from "@/lib/venta/tipos";
+import { mostrarGuardado } from "@/components/Guardado";
+import { VentaWorkspace } from "./VentaWorkspace";
+import { adjudicar, cambiarCuotasMax, publicarActivos, retirarPublicacion, sortear } from "./actions";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }));
+vi.mock("@/components/Guardado", () => ({ mostrarGuardado: vi.fn() }));
+vi.mock("./actions", () => ({
+  solicitarCompra: vi.fn(async () => ({})),
+  retirarSolicitud: vi.fn(async () => ({})),
+  cambiarCuotasMax: vi.fn(async () => ({ ajustadas: 1 })),
+  adjudicar: vi.fn(async () => ({ ventaId: "v1" })),
+  sortear: vi.fn(async () => ({ ventaId: "v1", ganador: "Beto Díaz" })),
+  retirarPublicacion: vi.fn(async () => ({})),
+  publicarActivos: vi.fn(async () => ({ publicados: 1 })),
+  guardarAjustesVenta: vi.fn(async () => ({})),
+}));
+
+function catalogo(o: Partial<PublicacionCatalogo> = {}): PublicacionCatalogo {
+  return {
+    id: "pub-1",
+    numero: "PUB-0001",
+    activoId: "a1",
+    etiqueta: "GSB-01021",
+    nombre: "Laptop Tesorería 01",
+    modelo: "ThinkPad E14",
+    categoria: "Laptops",
+    icono: "laptop",
+    anioCompra: 2022,
+    fotoUrl: null,
+    condicion: "muy_bueno",
+    nota: "Incluye cargador",
+    precio: 6100,
+    cuotasMax: 6,
+    cierraEl: "2099-12-11",
+    interesados: 2,
+    miSolicitud: null,
+    ...o,
+  };
+}
+
+function interesado(o: Partial<Interesado>): Interesado {
+  return {
+    solicitudId: "s1",
+    contactoId: "c1",
+    nombre: "Ana Pérez",
+    departamento: "Tesorería",
+    solicitadoAt: "2026-12-01T14:00:00Z",
+    cuotas: 3,
+    estado: "activa",
+    ...o,
+  };
+}
+
+function admin(o: Partial<PublicacionAdmin> = {}): PublicacionAdmin {
+  const { miSolicitud, ...base } = catalogo();
+  void miSolicitud;
+  return {
+    ...base,
+    estado: "abierta",
+    costo: 52400,
+    valorLibros: 6100,
+    publicadoAt: "2026-12-01T13:00:00Z",
+    solicitudes: [interesado({}), interesado({ solicitudId: "s2", contactoId: "c2", nombre: "Beto Díaz", cuotas: 6 })],
+    venta: null,
+    sorteo: null,
+    ...o,
+  };
+}
+
+const venta: VentaResumen = {
+  id: "v1",
+  numero: "VTA-0001",
+  publicacionId: "pub-9",
+  publicacionNumero: "PUB-0009",
+  activoId: "a9",
+  etiqueta: "GSB-00900",
+  nombre: "Laptop Ventas 02",
+  modelo: "Latitude 5420",
+  contactoId: "c3",
+  comprador: "Carla Gómez",
+  departamento: "Ventas",
+  precio: 3000,
+  cuotas: 3,
+  forma: "sorteo",
+  estado: "por_aprobar",
+  creadaAt: "2026-12-01T15:00:00Z",
+  aprobadaAt: null,
+  entregadaAt: null,
+};
+
+function datos(o: Partial<DatosVenta> = {}, conAdmin = true): DatosVenta {
+  return {
+    permisos: { ver: true, gestionar: conAdmin, aprobar: false, rrhh: false },
+    esColaborador: true,
+    catalogo: [catalogo()],
+    misSolicitudes: [],
+    misCompras: [],
+    admin: conAdmin
+      ? {
+          publicaciones: [admin()],
+          elegibles: [
+            {
+              activoId: "a5",
+              etiqueta: "GSB-00500",
+              nombre: "Laptop antigua",
+              modelo: "ThinkPad T480",
+              categoria: "Laptops",
+              icono: "laptop",
+              estado: "archivado",
+              fotoUrl: null,
+              fechaCompra: "2019-01-10",
+              costo: 48000,
+              valorLibros: 0,
+              precioSugerido: 4800,
+              cuotasSugeridas: 3,
+            },
+          ],
+          ventas: [venta],
+          kpis: { publicados: 1, solicitudes: 2, porAprobar: 1, vendidosAnio: 0, recuperadoAnio: 0 },
+          ajustes: { porcentajeMinimo: 10, diasCierre: 10 },
+        }
+      : null,
+    ...o,
+  };
+}
+
+beforeEach(() => vi.clearAllMocks());
+
+describe("VentaWorkspace · colaborador", () => {
+  it("shows a catalog card with its price per installment", () => {
+    render(<VentaWorkspace datos={datos({}, false)} tabInicial={null} />);
+    const tarjeta = screen.getByRole("listitem", { name: "ThinkPad E14" });
+    expect(within(tarjeta).getByText("hasta 6 cuotas de RD$ 1,017")).toBeInTheDocument();
+    expect(within(tarjeta).getByText("RD$ 6,100")).toBeInTheDocument();
+    expect(within(tarjeta).getByText("Muy bueno")).toBeInTheDocument();
+    expect(within(tarjeta).getByText("Laptops · comprado en 2022")).toBeInTheDocument();
+    expect(within(tarjeta).getByText("2 interesados")).toBeInTheDocument();
+    // No administration side without admin data.
+    expect(screen.queryByRole("radio", { name: "Vista administración" })).not.toBeInTheDocument();
+  });
+
+  it("opens the request dialog from Me interesa", () => {
+    render(<VentaWorkspace datos={datos({}, false)} tabInicial={null} />);
+    fireEvent.click(screen.getByRole("button", { name: "Me interesa" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("Solicitar compra");
+    expect(screen.getByRole("button", { name: "6 cuotas" })).toBeInTheDocument();
+  });
+
+  it("tells non-collaborators they can't ask", () => {
+    render(<VentaWorkspace datos={datos({ esColaborador: false }, false)} tabInicial={null} />);
+    expect(screen.queryByRole("button", { name: "Me interesa" })).not.toBeInTheDocument();
+    expect(screen.getByText("Solo colaboradores activos pueden solicitar")).toBeInTheDocument();
+  });
+
+  it("shows the viewer's own request instead of the button", () => {
+    render(<VentaWorkspace datos={datos({ catalogo: [catalogo({ miSolicitud: { id: "s9", cuotas: 2 } })] }, false)} tabInicial={null} />);
+    expect(screen.getByText("Solicitud enviada · 2 cuotas")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retirar mi solicitud" })).toBeInTheDocument();
+  });
+
+  it("lists open requests and purchases in Mis compras", () => {
+    render(
+      <VentaWorkspace
+        datos={datos(
+          {
+            misSolicitudes: [
+              { solicitudId: "s1", publicacionId: "pub-1", nombre: "Laptop Tesorería 01", modelo: "ThinkPad E14", precio: 6100, cuotas: 2, cierraEl: "2099-12-11", solicitadoAt: "2026-12-01T14:00:00Z" },
+            ],
+            misCompras: [{ ventaId: "v1", numero: "VTA-0001", nombre: "Laptop", modelo: "Latitude 5420", precio: 3000, cuotas: 3, estado: "por_aprobar", fecha: "2026-12-01" }],
+          },
+          false,
+        )}
+        tabInicial="mis-compras"
+      />,
+    );
+    expect(screen.getByText("En espera")).toBeInTheDocument();
+    expect(screen.getByText(/RD\$ 6,100 en 2 cuotas/)).toBeInTheDocument();
+    expect(screen.getByText(/3 cuotas de RD\$ 1,000 por nómina/)).toBeInTheDocument();
+    expect(screen.getByText("Pendiente de aprobación")).toBeInTheDocument();
+  });
+});
+
+describe("VentaWorkspace · administración", () => {
+  it("opens on the administration side for TI, with its KPIs", () => {
+    render(<VentaWorkspace datos={datos()} tabInicial={null} />);
+    expect(screen.getByRole("radio", { name: "Vista administración" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByText("Publicados ahora")).toBeInTheDocument();
+    expect(screen.getByText("2 solicitudes recibidas")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "Vista colaborador" }));
+    expect(screen.getByRole("tab", { name: /Catálogo/ })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("raffles only with two or more active requests, after confirming", async () => {
+    const { unmount } = render(
+      <VentaWorkspace datos={datos({ admin: { ...datos().admin!, publicaciones: [admin({ solicitudes: [interesado({})] })] } })} tabInicial="solicitudes" />,
+    );
+    expect(screen.queryByRole("button", { name: /Sortear entre/ })).not.toBeInTheDocument();
+    unmount();
+
+    render(<VentaWorkspace datos={datos()} tabInicial="solicitudes" />);
+    fireEvent.click(screen.getByRole("button", { name: "Sortear entre 2" }));
+    const dialogo = screen.getByRole("dialog");
+    expect(dialogo).toHaveTextContent(/auditable/);
+    fireEvent.click(within(dialogo).getByRole("button", { name: "Sortear" }));
+    await waitFor(() => expect(sortear).toHaveBeenCalledWith("pub-1"));
+    await waitFor(() => expect(mostrarGuardado).toHaveBeenCalledWith("Sorteo: ganó Beto Díaz"));
+  });
+
+  it("awards a publication to one request", async () => {
+    render(<VentaWorkspace datos={datos()} tabInicial="solicitudes" />);
+    const fila = screen.getByText("Beto Díaz").closest("li")!;
+    fireEvent.click(within(fila).getByRole("button", { name: "Adjudicar" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Adjudicar" }));
+    await waitFor(() => expect(adjudicar).toHaveBeenCalledWith("pub-1", "s2"));
+  });
+
+  it("withdraws a publication after confirming", async () => {
+    render(<VentaWorkspace datos={datos()} tabInicial="solicitudes" />);
+    fireEvent.click(screen.getByRole("button", { name: "Retirar publicación" }));
+    const dialogo = screen.getByRole("dialog");
+    expect(dialogo).toHaveTextContent("El equipo vuelve a Archivado y se avisa a los interesados.");
+    fireEvent.click(within(dialogo).getByRole("button", { name: "Retirar publicación" }));
+    await waitFor(() => expect(retirarPublicacion).toHaveBeenCalledWith("pub-1"));
+  });
+
+  it("changes the maximum installments of an open publication", async () => {
+    render(<VentaWorkspace datos={datos()} tabInicial="solicitudes" />);
+    fireEvent.change(screen.getByLabelText("Cuotas máximas de PUB-0001"), { target: { value: "3" } });
+    await waitFor(() => expect(cambiarCuotasMax).toHaveBeenCalledWith("pub-1", 3));
+    await waitFor(() => expect(mostrarGuardado).toHaveBeenCalledWith("Hasta 3 cuotas · 1 solicitud ajustada"));
+  });
+
+  it("marks the winner of an awarded publication and shows the raffle audit", () => {
+    const pub = admin({
+      estado: "adjudicada",
+      solicitudes: [interesado({ solicitudId: "s2", nombre: "Beto Díaz", estado: "ganadora" }), interesado({ estado: "no_adjudicada" })],
+      venta: { id: "v1", numero: "VTA-0001", estado: "por_aprobar" },
+      sorteo: {
+        semilla: "abc123",
+        algoritmo: "HMAC-SHA256",
+        realizadoAt: "2026-12-01T16:00:00Z",
+        realizadoPor: "TI Admin",
+        participantes: [
+          { solicitudId: "s1", nombre: "Ana Pérez", solicitadoAt: "2026-12-01T14:00:00Z" },
+          { solicitudId: "s2", nombre: "Beto Díaz", solicitadoAt: "2026-12-01T14:00:00Z" },
+        ],
+        ganadorSolicitudId: "s2",
+      },
+    });
+    render(<VentaWorkspace datos={datos({ admin: { ...datos().admin!, publicaciones: [pub] } })} tabInicial="solicitudes" />);
+    expect(screen.queryByRole("button", { name: "Adjudicar" })).not.toBeInTheDocument();
+    expect(screen.getByText("Ganador")).toBeInTheDocument();
+    expect(screen.getByText("No adjudicada")).toBeInTheDocument();
+    expect(screen.getByText("abc123")).toBeInTheDocument();
+    expect(screen.getByText("Sorteo auditable")).toBeInTheDocument();
+  });
+
+  it("publishes a row with the edited price, refusing an empty one", async () => {
+    render(<VentaWorkspace datos={datos()} tabInicial="publicar" />);
+    const precio = screen.getByLabelText("Precio de venta de GSB-00500");
+    expect(precio).toHaveValue(4800);
+    fireEvent.change(precio, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Publicar GSB-00500" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Indica un precio");
+    expect(publicarActivos).not.toHaveBeenCalled();
+
+    fireEvent.change(precio, { target: { value: "5500" } });
+    fireEvent.change(screen.getByLabelText("Condición de GSB-00500"), { target: { value: "con_detalles" } });
+    fireEvent.change(screen.getByLabelText("Nota para el colaborador de GSB-00500"), { target: { value: "Sin cargador" } });
+    fireEvent.click(screen.getByRole("button", { name: "Publicar GSB-00500" }));
+    await waitFor(() => expect(publicarActivos).toHaveBeenCalled());
+    const [items] = vi.mocked(publicarActivos).mock.calls[0];
+    expect(items).toEqual([
+      expect.objectContaining({ activoId: "a5", precio: 5500, cuotasMax: 6, condicion: "con_detalles", nota: "Sin cargador" }),
+    ]);
+    expect(items[0].cierraEl).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it("highlights the asset the inventory linked to", () => {
+    render(<VentaWorkspace datos={datos()} tabInicial="publicar" activoInicial="a5" />);
+    expect(screen.getByRole("listitem", { name: "Laptop antigua · GSB-00500" }).className).toContain("ring-2");
+  });
+
+  it("lists sales with their installments", () => {
+    render(<VentaWorkspace datos={datos()} tabInicial="ventas" />);
+    const fila = screen.getByText("VTA-0001").closest("tr")!;
+    expect(within(fila).getByText("3 × RD$ 1,000")).toBeInTheDocument();
+    expect(within(fila).getByText("Sorteo")).toBeInTheDocument();
+    expect(within(fila).getByText("Pendiente de aprobación")).toBeInTheDocument();
+    expect(screen.getByText("La aprobación, preparación y entrega llegan en la siguiente fase.")).toBeInTheDocument();
+  });
+
+  it("goes from the catalog preview to that publication's requests", () => {
+    render(<VentaWorkspace datos={datos()} tabInicial="vista" />);
+    expect(screen.queryByRole("button", { name: "Me interesa" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Ver solicitudes" }));
+    expect(screen.getByRole("tab", { name: /Solicitudes/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("article", { name: "ThinkPad E14 · PUB-0001" }).className).toContain("ring-2");
+  });
+});
