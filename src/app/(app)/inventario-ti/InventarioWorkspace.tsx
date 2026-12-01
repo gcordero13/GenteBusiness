@@ -16,8 +16,12 @@ import { PersonaDrawer } from "./PersonaDrawer";
 import { ActivoFormDialog } from "./ActivoFormDialog";
 import { EntregarDialog } from "./EntregarDialog";
 import { RetirarDialog } from "./RetirarDialog";
+import { LineasTab } from "./lineas/LineasTab";
+import { LicenciasTab } from "./licencias/LicenciasTab";
+import { ServiciosTab } from "./servicios/ServiciosTab";
+import { PresupuestoTab } from "./presupuesto/PresupuestoTab";
 
-export type Pestana = "activos" | "personas" | "acuses";
+export type Pestana = "activos" | "personas" | "acuses" | "lineas" | "licencias" | "servicios" | "presupuesto";
 
 /** Keeps the address bar in step so a reload (or a shared link) opens the same thing. */
 function ponerEnUrl(cambios: Record<string, string | null>) {
@@ -170,12 +174,16 @@ export function InventarioWorkspace({
         </div>
       )}
 
-      <div role="tablist" aria-label="Secciones" className="flex w-fit gap-0.5 rounded-xl bg-muted p-1">
+      <div role="tablist" aria-label="Secciones" className="flex max-w-full gap-0.5 overflow-x-auto rounded-xl bg-muted p-1">
         {(
           [
             { key: "activos", label: "Activos", n: activos.length },
             { key: "personas", label: "Personas", n: personas.length },
             { key: "acuses", label: "Acuses", n: actas.length },
+            { key: "lineas", label: "Líneas", n: null },
+            { key: "licencias", label: "Licencias", n: null },
+            { key: "servicios", label: "Servicios", n: null },
+            { key: "presupuesto", label: "Presupuesto", n: null },
           ] as const
         ).map((p) => (
           <button
@@ -185,17 +193,25 @@ export function InventarioWorkspace({
             aria-selected={tab === p.key}
             onClick={() => cambiarTab(p.key)}
             className={cn(
-              "inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-sm transition-colors",
+              "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-sm transition-colors",
               tab === p.key ? "bg-background font-semibold shadow-sm" : "font-medium text-muted-foreground hover:text-foreground",
             )}
           >
             {p.label}
-            <span className="tabular-nums opacity-70">{p.n}</span>
+            {p.n !== null && <span className="tabular-nums opacity-70">{p.n}</span>}
           </button>
         ))}
       </div>
 
-      {tab === "activos" ? (
+      {tab === "lineas" ? (
+        <LineasTab permisos={permisos} contactos={contactos} activos={activos} empresas={empresas} />
+      ) : tab === "licencias" ? (
+        <LicenciasTab permisos={permisos} contactos={contactos} activos={activos} empresas={empresas} />
+      ) : tab === "servicios" ? (
+        <ServiciosTab permisos={permisos} contactos={contactos} activos={activos} empresas={empresas} />
+      ) : tab === "presupuesto" ? (
+        <PresupuestoTab permisos={permisos} contactos={contactos} activos={activos} empresas={empresas} />
+      ) : tab === "activos" ? (
         <>
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-5">
             {KPI_LISTA.map((k) => {

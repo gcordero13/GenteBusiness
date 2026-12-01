@@ -228,3 +228,49 @@ export async function sendVentaEmail(input: {
     ),
   );
 }
+
+// Daily reminder to TI (Servicios y licencias, 2026-12-01): licenses and
+// services whose renewal is within 15 days or already past without a new date.
+export async function sendRenovacionesEmail(input: {
+  to: string[];
+  items: { nombre: string; detalle: string; cuando: string; vencida: boolean }[];
+  url: string;
+}): Promise<void> {
+  const destinos = input.to.filter((d) => !!d && d.includes("@"));
+  if (destinos.length === 0 || input.items.length === 0) return;
+  const settings = await getEmailSettings();
+  const [transport, logoUrl] = await Promise.all([buildTransport(settings), fetchPlatformLogoUrl()]);
+  const bloques = input.items
+    .map(
+      (i) => `
+      <div style="margin:0 0 10px;padding:10px 14px;background:${i.vencida ? "#fdecec" : "#fdf3e3"};border-radius:10px;">
+        <p style="margin:0 0 2px;font-weight:bold;color:#18181b;">${escapeHtml(i.nombre)} · <span style="color:${i.vencida ? "#b91c1c" : "#92400e"};">${escapeHtml(i.cuando)}</span></p>
+        <p style="margin:0;font-size:13px;color:#52525b;">${escapeHtml(i.detalle)}</p>
+      </div>`,
+    )
+    .join("");
+
+  const html = buildBrandedEmailHtml({
+    title: "Renovaciones próximas de licencias y servicios",
+    bodyHtml: `
+      ${bloques}
+      <p style="margin:12px 0 0;font-size:13px;color:#52525b;">Cuando renueves, actualiza la fecha de renovación en el Inventario de TI para dejar de recibir este aviso.</p>
+    `,
+    ctaText: "Abrir Inventario de TI",
+    ctaUrl: input.url,
+    logoUrl,
+    footerText: PIE,
+  });
+
+  await Promise.all(
+    destinos.map((to) =>
+      transport.sendMail({
+        from: fromAddress(settings),
+        to,
+        subject: `Inventario TI · Renovaciones próximas (${input.items.length})`,
+        text: `${input.items.map((i) => `${i.nombre} (${i.cuando}): ${i.detalle}`).join("\n")}\n\n${input.url}`,
+        html,
+      }),
+    ),
+  );
+}

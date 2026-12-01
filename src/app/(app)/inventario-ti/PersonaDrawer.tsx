@@ -7,6 +7,7 @@ import { haceDias } from "@/lib/inventario/inactivos";
 import { esTelefonoIp } from "@/lib/inventario/lista";
 import type { Activo, ActaResumen, Contacto, PermisosInventario } from "@/lib/inventario/tipos";
 import { Avatar, diasDesde, fecha, IconoActivo, Insignia, InsigniaAcuse, Panel } from "./piezas";
+import { LicenciasPersona } from "./licencias/LicenciasPersona";
 
 export function PersonaDrawer({
   contacto: c,
@@ -105,6 +106,8 @@ export function PersonaDrawer({
             </ul>
           )}
         </section>
+
+        <LicenciasPersona contactoId={c.id} />
 
         {actas.length > 0 && (
           <section className="space-y-2">

@@ -93,8 +93,19 @@ async function contarCursos(supabase: Supabase, userId: string): Promise<Pendien
 async function contarInventario(supabase: Supabase): Promise<PendienteInicio[]> {
   const { data, error } = await supabase.rpc("inventario_resumen_campana");
   // cobros_por_aprobar arrived with the incidents migration; until it runs the
-  // column is missing, so it counts as 0 instead of breaking the bell.
-  const fila = (data as { personas_por_retirar: number; mis_acuses_pendientes: number; cobros_por_aprobar?: number }[] | null)?.[0];
+  // column is missing, so it counts as 0 instead of breaking the bell. Same
+  // for licencias_por_liberar and renovaciones_proximas (costs migration).
+  const fila = (
+    data as
+      | {
+          personas_por_retirar: number;
+          mis_acuses_pendientes: number;
+          cobros_por_aprobar?: number;
+          licencias_por_liberar?: number;
+          renovaciones_proximas?: number;
+        }[]
+      | null
+  )?.[0];
   if (error || !fila) return [];
   return [
     {
@@ -120,6 +131,22 @@ async function contarInventario(supabase: Supabase): Promise<PendienteInicio[]> 
       nota: "Inventario de TI",
       alerta: false,
       href: "/inventario-ti/incidentes",
+    },
+    {
+      clave: "inventario-licencias",
+      titulo: "Licencias por liberar",
+      n: fila.licencias_por_liberar ?? 0,
+      nota: "De usuarios inactivos",
+      alerta: true,
+      href: "/inventario-ti?tab=licencias",
+    },
+    {
+      clave: "inventario-renovaciones",
+      titulo: "Renovaciones en 15 días",
+      n: fila.renovaciones_proximas ?? 0,
+      nota: "Licencias y servicios",
+      alerta: false,
+      href: "/inventario-ti?tab=servicios",
     },
   ];
 }

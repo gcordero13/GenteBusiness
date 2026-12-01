@@ -11,6 +11,7 @@ import { historialActivo, type HistorialActivo } from "./actions";
 import { Avatar, fecha, fechaDia, IconoActivo, Insignia, InsigniaEstado, Panel } from "./piezas";
 import { QrSvg, urlActivo, useOrigen } from "./EtiquetaQr";
 import { ReportarIncidenteDialog } from "./incidentes/ReportarIncidenteDialog";
+import { LineaInstalada } from "./lineas/LineaInstalada";
 
 // Only equipment in use or on hand can be reported (the server checks the same).
 const REPORTABLES = new Set(["asignado", "disponible", "en_reparacion", "pendiente"]);
@@ -217,6 +218,7 @@ export function ActivoDrawer({
 
           <Seccion titulo="Identificación">
             <Datos filas={ids} />
+            <LineaInstalada activoId={activo.id} />
           </Seccion>
 
           <Seccion titulo="Detalles">
