@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Eye, HandCoins, Hourglass, Inbox, PackageCheck, PackagePlus, Receipt, Settings2, Store, Tag, User, Wallet, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatoRD } from "@/lib/inventario/valor";
 import type { DatosVenta } from "@/lib/venta/tipos";
@@ -8,7 +9,7 @@ import { Catalogo, MisCompras } from "./Catalogo";
 import { Solicitudes } from "./Solicitudes";
 import { Publicar } from "./Publicar";
 import { Ventas } from "./Ventas";
-import { plural, ponerEnUrl } from "./piezas";
+import { FOCO, plural, ponerEnUrl } from "./piezas";
 
 export type PestanaColaborador = "catalogo" | "mis-compras";
 export type PestanaAdmin = "solicitudes" | "publicar" | "ventas" | "vista";
@@ -56,71 +57,90 @@ export function VentaWorkspace({
   const abiertas = admin?.publicaciones.filter((p) => p.estado === "abierta") ?? [];
   const solicitudesActivas = abiertas.reduce((s, p) => s + p.solicitudes.filter((x) => x.estado === "activa").length, 0);
 
+  const pestanas: { key: Pestana; label: string; n: number; icono: LucideIcon }[] =
+    vista === "admin" && admin
+      ? [
+          { key: "solicitudes", label: "Solicitudes", n: solicitudesActivas, icono: Inbox },
+          { key: "publicar", label: "Publicar equipos", n: admin.elegibles.length, icono: PackagePlus },
+          { key: "ventas", label: "Ventas", n: admin.ventas.length, icono: HandCoins },
+          { key: "vista", label: "Vista del catálogo", n: datos.catalogo.length, icono: Eye },
+        ]
+      : [
+          { key: "catalogo", label: "Catálogo", n: datos.catalogo.length, icono: Store },
+          { key: "mis-compras", label: "Mis compras", n: datos.misSolicitudes.length + datos.misCompras.length, icono: Receipt },
+        ];
+
   return (
-    <div className="space-y-4">
-      {admin && (
-        <div role="radiogroup" aria-label="Vista" className="flex w-fit gap-0.5 rounded-xl border bg-card p-1 shadow-sm">
-          {(
-            [
-              ["colaborador", "Vista colaborador"],
-              ["admin", "Vista administración"],
-            ] as const
-          ).map(([clave, label]) => (
-            <button
-              key={clave}
-              type="button"
-              role="radio"
-              aria-checked={vista === clave}
-              onClick={() => vista !== clave && cambiarTab(clave === "admin" ? "solicitudes" : "catalogo")}
-              className={cn(
-                "inline-flex h-8 items-center rounded-lg px-3 text-sm transition-colors",
-                vista === clave ? "bg-[#036E6C] font-semibold text-white" : "font-medium text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      )}
-
+    <div className="space-y-5">
       {vista === "admin" && admin && (
-        <div className="grid grid-cols-2 gap-2.5 xl:grid-cols-4">
-          <Kpi titulo="Publicados ahora" valor={String(admin.kpis.publicados)} nota={`${plural(admin.kpis.solicitudes, "solicitud recibida", "solicitudes recibidas")}`} />
-          <Kpi titulo="Por aprobar" valor={String(admin.kpis.porAprobar)} nota="ventas adjudicadas" />
-          <Kpi titulo={`Vendidos en ${anio}`} valor={String(admin.kpis.vendidosAnio)} nota="equipos entregados" />
-          <Kpi titulo={`Recuperado en ${anio}`} valor={formatoRD(admin.kpis.recuperadoAnio)} nota="por descuento de nómina" />
+        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+          <Kpi icono={Tag} acento="teal" titulo="Publicados ahora" valor={String(admin.kpis.publicados)} nota={`${plural(admin.kpis.solicitudes, "solicitud recibida", "solicitudes recibidas")}`} />
+          <Kpi icono={Hourglass} acento="amber" titulo="Por aprobar" valor={String(admin.kpis.porAprobar)} nota="ventas adjudicadas" />
+          <Kpi icono={PackageCheck} acento="emerald" titulo={`Vendidos en ${anio}`} valor={String(admin.kpis.vendidosAnio)} nota="equipos entregados" />
+          <Kpi icono={Wallet} acento="navy" titulo={`Recuperado en ${anio}`} valor={formatoRD(admin.kpis.recuperadoAnio)} nota="por descuento de nómina" />
         </div>
       )}
 
-      <div role="tablist" aria-label="Secciones" className="flex max-w-full gap-0.5 overflow-x-auto rounded-xl bg-muted p-1 sm:w-fit">
-        {(vista === "admin" && admin
-          ? [
-              { key: "solicitudes", label: "Solicitudes", n: solicitudesActivas },
-              { key: "publicar", label: "Publicar equipos", n: admin.elegibles.length },
-              { key: "ventas", label: "Ventas", n: admin.ventas.length },
-              { key: "vista", label: "Vista del catálogo", n: datos.catalogo.length },
-            ]
-          : [
-              { key: "catalogo", label: "Catálogo", n: datos.catalogo.length },
-              { key: "mis-compras", label: "Mis compras", n: datos.misSolicitudes.length + datos.misCompras.length },
-            ]
-        ).map((p) => (
-          <button
-            key={p.key}
-            type="button"
-            role="tab"
-            id={`tab-${p.key}`}
-            aria-selected={tab === p.key}
-            onClick={() => cambiarTab(p.key as Pestana)}
-            className={cn(
-              "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-sm whitespace-nowrap transition-colors",
-              tab === p.key ? "bg-background font-semibold shadow-sm" : "font-medium text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {p.label}
-            <span className="tabular-nums opacity-70">{p.n}</span>
-          </button>
-        ))}
+      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
+        {/* Pill segmented control; scrolls sideways on a phone instead of widening the page. */}
+        <div role="tablist" aria-label="Secciones" className="flex max-w-full flex-wrap gap-1 rounded-2xl border bg-card p-1 shadow-sm sm:w-fit sm:flex-nowrap sm:overflow-x-auto sm:rounded-full">
+          {pestanas.map((p) => {
+            const activa = tab === p.key;
+            return (
+              <button
+                key={p.key}
+                type="button"
+                role="tab"
+                id={`tab-${p.key}`}
+                aria-selected={activa}
+                onClick={() => cambiarTab(p.key)}
+                className={cn(
+                  "inline-flex h-9 shrink-0 items-center gap-2 rounded-full px-3.5 text-sm whitespace-nowrap transition-colors",
+                  FOCO,
+                  activa ? "bg-[#036E6C] font-semibold text-white shadow-sm" : "font-medium text-muted-foreground hover:bg-muted hover:text-foreground",
+                )}
+              >
+                <p.icono className="size-4" aria-hidden />
+                {p.label}
+                <span
+                  className={cn(
+                    "min-w-5 rounded-full px-1.5 text-center text-[11px] leading-5 font-semibold tabular-nums",
+                    activa ? "bg-white/20 text-white" : "bg-muted text-muted-foreground",
+                  )}
+                >
+                  {p.n}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {admin && (
+          <div role="radiogroup" aria-label="Vista" className="flex w-fit shrink-0 gap-0.5 rounded-full bg-muted p-1">
+            {(
+              [
+                ["colaborador", "Vista colaborador", User],
+                ["admin", "Vista administración", Settings2],
+              ] as const
+            ).map(([clave, label, Icono]) => (
+              <button
+                key={clave}
+                type="button"
+                role="radio"
+                aria-checked={vista === clave}
+                onClick={() => vista !== clave && cambiarTab(clave === "admin" ? "solicitudes" : "catalogo")}
+                className={cn(
+                  "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[13px] transition-colors",
+                  FOCO,
+                  vista === clave ? "bg-background font-semibold text-foreground shadow-sm" : "font-medium text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <Icono className="size-3.5" aria-hidden />
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <div role="tabpanel" aria-labelledby={`tab-${tab}`}>
@@ -137,11 +157,26 @@ export function VentaWorkspace({
   );
 }
 
-function Kpi({ titulo, valor, nota }: { titulo: string; valor: string; nota: string }) {
+const ACENTOS = {
+  teal: { icono: "bg-[#04B1AF]/12 text-[#036E6C] dark:text-[#5fd6c6]", barra: "bg-[#04B1AF]" },
+  amber: { icono: "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300", barra: "bg-amber-400" },
+  emerald: { icono: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300", barra: "bg-emerald-500" },
+  navy: { icono: "bg-[#12264a]/10 text-[#12264a] dark:bg-white/10 dark:text-white", barra: "bg-[#12264a] dark:bg-white/60" },
+};
+
+function Kpi({ titulo, valor, nota, icono: Icono, acento }: { titulo: string; valor: string; nota: string; icono: LucideIcon; acento: keyof typeof ACENTOS }) {
+  const a = ACENTOS[acento];
   return (
-    <div className="rounded-xl border bg-card px-3.5 py-3 shadow-sm">
-      <span className="block text-xs text-muted-foreground">{titulo}</span>
-      <span className="block truncate text-2xl font-semibold tabular-nums">{valor}</span>
+    <div className="relative overflow-hidden rounded-2xl border bg-card px-4 py-3.5 shadow-sm">
+      {/* A thin colored edge ties each figure to its color without shouting. */}
+      <span className={cn("absolute inset-x-0 top-0 h-0.5", a.barra)} aria-hidden />
+      <div className="flex items-start justify-between gap-2">
+        <span className="block text-xs font-medium text-muted-foreground">{titulo}</span>
+        <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-xl", a.icono)} aria-hidden>
+          <Icono className="size-4" />
+        </span>
+      </div>
+      <span className="-mt-1 block truncate text-2xl font-bold tracking-tight tabular-nums">{valor}</span>
       <span className="block truncate text-xs text-muted-foreground">{nota}</span>
     </div>
   );

@@ -2,16 +2,21 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Dices } from "lucide-react";
+import { Dices, Inbox, Trophy, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { mostrarGuardado } from "@/components/Guardado";
 import { cn } from "@/lib/utils";
 import { formatoRD } from "@/lib/inventario/valor";
-import { CUOTAS_MAX_LIMITE, ESTADOS_SOLICITUD, ESTADOS_VENTA } from "@/lib/venta/reglas";
+import { CONDICIONES, CUOTAS_MAX_LIMITE, ESTADOS_SOLICITUD, ESTADOS_VENTA } from "@/lib/venta/reglas";
 import type { Interesado, PublicacionAdmin } from "@/lib/venta/tipos";
 import { Avatar, Insignia, fecha, fechaDia } from "../inventario-ti/piezas";
 import { adjudicar, cambiarCuotasMax, retirarPublicacion, sortear } from "./actions";
 import { BloqueSorteo, BOTON_PRIMARIO, Confirmar, FotoVenta, Vacio, hoyRD, plural } from "./piezas";
+
+/** A quiet bordered chip for a publication's identifiers and dates. */
+function Meta({ children, mono = false, className }: { children: React.ReactNode; mono?: boolean; className?: string }) {
+  return <span className={cn("inline-flex items-center rounded-md border bg-background px-1.5 py-0.5 whitespace-nowrap", mono && "font-mono", className)}>{children}</span>;
+}
 
 const ORDEN: Record<PublicacionAdmin["estado"], number> = { abierta: 0, adjudicada: 1, retirada: 2 };
 
@@ -25,7 +30,12 @@ export function Solicitudes({ publicaciones, resaltada }: { publicaciones: Publi
     .filter((p) => p.estado !== "retirada")
     .sort((a, b) => ORDEN[a.estado] - ORDEN[b.estado] || a.cierraEl.localeCompare(b.cierraEl));
 
-  if (visibles.length === 0) return <Vacio>No hay publicaciones. Publica equipos desde la pestaña “Publicar equipos”.</Vacio>;
+  if (visibles.length === 0)
+    return (
+      <Vacio icono={Inbox} pista="Publica equipos desde la pestaña “Publicar equipos”.">
+        No hay publicaciones.
+      </Vacio>
+    );
   return (
     <div className="space-y-4">
       {visibles.map((p) => (
@@ -98,32 +108,37 @@ function TarjetaPublicacion({ p, resaltada }: { p: PublicacionAdmin; resaltada: 
       aria-label={`${titulo} · ${p.numero}`}
       className={cn("scroll-mt-4 overflow-hidden rounded-2xl border bg-card shadow-sm", resaltada && "border-[#04B1AF] ring-2 ring-[#04B1AF]/60")}
     >
-      <header className="flex flex-wrap items-start gap-3 border-b px-4 py-3">
-        <FotoVenta url={p.fotoUrl} icono={p.icono} nombre={titulo} className="size-14 shrink-0 rounded-xl border" />
-        <div className="min-w-48 flex-1">
-          <h3 className="flex flex-wrap items-center gap-2 font-semibold leading-tight">
+      <header className="flex flex-wrap items-start gap-4 p-4">
+        <FotoVenta url={p.fotoUrl} icono={p.icono} nombre={titulo} tamano="md" className="size-20 shrink-0 rounded-2xl border" />
+        <div className="min-w-0 flex-1 basis-56 space-y-1.5">
+          <h3 className="flex flex-wrap items-center gap-2 leading-tight font-semibold">
             {p.nombre}
             {p.estado === "adjudicada" && <Insignia tono="ok">Adjudicada</Insignia>}
             {p.venta && <Insignia tono={ESTADOS_VENTA[p.venta.estado].tono}>{`${p.venta.numero} · ${ESTADOS_VENTA[p.venta.estado].label}`}</Insignia>}
           </h3>
           {p.modelo && <p className="text-sm text-muted-foreground">{p.modelo}</p>}
-          <p className="text-xs text-muted-foreground">
-            <span className="font-mono">{p.etiqueta}</span> · {p.numero} · publicado {fecha(p.publicadoAt)} ·{" "}
+          <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+            <Meta>{p.numero}</Meta>
+            <Meta mono>{p.etiqueta}</Meta>
+            <Meta>publicado {fecha(p.publicadoAt)}</Meta>
             {cerro && abierta ? (
-              <span className="font-medium text-amber-700 dark:text-amber-400">Cerró el {fechaDia(p.cierraEl)}</span>
+              <Meta className="border-amber-300 bg-amber-50 font-medium text-amber-800 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-300">
+                Cerró el {fechaDia(p.cierraEl)}
+              </Meta>
             ) : (
-              `cierra ${fechaDia(p.cierraEl)}`
+              <Meta>cierra {fechaDia(p.cierraEl)}</Meta>
             )}
+            <Insignia tono={CONDICIONES[p.condicion].tono}>{CONDICIONES[p.condicion].label}</Insignia>
           </p>
         </div>
-        <div className="text-right">
-          <p className="text-lg font-semibold tabular-nums">{formatoRD(p.precio)}</p>
+        <div className="ml-auto text-right">
+          <p className="text-xl font-bold tracking-tight tabular-nums">{formatoRD(p.precio)}</p>
           {p.valorLibros != null && <p className="text-xs text-muted-foreground">libros {formatoRD(p.valorLibros)}</p>}
         </div>
       </header>
 
       {abierta && (
-        <div className="flex flex-wrap items-center gap-2 border-b bg-muted/30 px-4 py-2.5">
+        <div className="flex flex-wrap items-center gap-2 border-y bg-muted/30 px-4 py-2.5">
           <label className="flex items-center gap-2 text-sm">
             <span className="text-muted-foreground">Hasta</span>
             <select
@@ -142,16 +157,15 @@ function TarjetaPublicacion({ p, resaltada }: { p: PublicacionAdmin; resaltada: 
           </label>
           <span className="ml-auto flex flex-wrap gap-2">
             {activas.length >= 2 && (
-              <Button type="button" size="sm" className={cn("gap-1.5", BOTON_PRIMARIO)} onClick={() => setConfirmar({ tipo: "sortear" })}>
+              <Button type="button" className={cn("h-8 gap-1.5", BOTON_PRIMARIO)} onClick={() => setConfirmar({ tipo: "sortear" })}>
                 <Dices className="size-4" aria-hidden />
                 Sortear entre {activas.length}
               </Button>
             )}
             <Button
               type="button"
-              size="sm"
               variant="outline"
-              className="border-red-300 text-red-700 hover:bg-red-50 hover:text-red-800 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/40"
+              className="h-8 border-red-300 text-red-700 hover:bg-red-50 hover:text-red-800 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/40"
               onClick={() => setConfirmar({ tipo: "retirar" })}
             >
               Retirar publicación
@@ -167,32 +181,55 @@ function TarjetaPublicacion({ p, resaltada }: { p: PublicacionAdmin; resaltada: 
       )}
 
       {p.solicitudes.length === 0 ? (
-        <p className="px-4 py-4 text-sm text-muted-foreground">Sin solicitudes todavía.</p>
+        <p className={cn("flex items-center gap-2 px-4 py-4 text-sm text-muted-foreground", !abierta && "border-t")}>
+          <Users className="size-4" aria-hidden />
+          Sin solicitudes todavía.
+        </p>
       ) : (
-        <ul className="divide-y" aria-label={`Solicitudes de ${p.numero}`}>
-          {p.solicitudes.map((s) => {
-            const ganador = s.estado === "ganadora";
-            const estado = ESTADOS_SOLICITUD[s.estado];
-            return (
-              <li key={s.solicitudId} className={cn("flex flex-wrap items-center gap-3 px-4 py-2.5", ganador && "bg-emerald-50 dark:bg-emerald-950/30")}>
-                <Avatar nombre={s.nombre} />
-                <div className="min-w-0 flex-1 text-sm">
-                  <p className="font-medium">{s.nombre}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {s.departamento ?? "Sin departamento"} · solicitó {fecha(s.solicitadoAt)} · {plural(s.cuotas, "cuota", "cuotas")}
-                  </p>
-                </div>
-                {abierta && s.estado === "activa" ? (
-                  <Button type="button" size="sm" variant="outline" onClick={() => setConfirmar({ tipo: "adjudicar", solicitud: s })}>
-                    Adjudicar
-                  </Button>
-                ) : (
-                  <Insignia tono={estado.tono}>{estado.label}</Insignia>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+        <>
+          <p className={cn("px-4 pt-3 pb-1 text-xs font-semibold text-muted-foreground", !abierta && "border-t")}>
+            {plural(p.solicitudes.length, "solicitud", "solicitudes")}
+          </p>
+          <ul className="space-y-1 px-2 pb-2" aria-label={`Solicitudes de ${p.numero}`}>
+            {p.solicitudes.map((s) => {
+              const ganador = s.estado === "ganadora";
+              const estado = ESTADOS_SOLICITUD[s.estado];
+              const apagada = s.estado === "retirada" || s.estado === "no_adjudicada" || s.estado === "rechazada";
+              return (
+                <li
+                  key={s.solicitudId}
+                  className={cn(
+                    "flex flex-wrap items-center gap-3 rounded-xl px-2.5 py-2",
+                    ganador ? "bg-emerald-50 ring-1 ring-emerald-200 dark:bg-emerald-950/30 dark:ring-emerald-900" : "hover:bg-muted/40",
+                  )}
+                >
+                  <span className="relative">
+                    <Avatar nombre={s.nombre} className={cn("size-9 text-xs", apagada && "opacity-50")} />
+                    {ganador && (
+                      <span className="absolute -right-1 -bottom-1 flex size-4.5 items-center justify-center rounded-full bg-amber-400 text-white ring-2 ring-card" aria-hidden>
+                        <Trophy className="size-2.5" />
+                      </span>
+                    )}
+                  </span>
+                  <div className="min-w-0 flex-1 basis-40 text-sm">
+                    <p className={cn("font-medium", apagada && "text-muted-foreground")}>{s.nombre}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {s.departamento ?? "Sin departamento"} · solicitó {fecha(s.solicitadoAt)}
+                    </p>
+                  </div>
+                  <span className="rounded-full border px-2 py-0.5 text-xs font-medium tabular-nums">{plural(s.cuotas, "cuota", "cuotas")}</span>
+                  {abierta && s.estado === "activa" ? (
+                    <Button type="button" size="sm" variant="outline" onClick={() => setConfirmar({ tipo: "adjudicar", solicitud: s })}>
+                      Adjudicar
+                    </Button>
+                  ) : (
+                    <Insignia tono={estado.tono}>{estado.label}</Insignia>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </>
       )}
 
       {p.sorteo && <BloqueSorteo sorteo={p.sorteo} />}

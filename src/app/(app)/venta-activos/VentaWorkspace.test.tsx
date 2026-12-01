@@ -136,10 +136,12 @@ describe("VentaWorkspace · colaborador", () => {
   it("shows a catalog card with its price per installment", () => {
     render(<VentaWorkspace datos={datos({}, false)} tabInicial={null} />);
     const tarjeta = screen.getByRole("listitem", { name: "ThinkPad E14" });
-    expect(within(tarjeta).getByText("hasta 6 cuotas de RD$ 1,017")).toBeInTheDocument();
+    // Store-style financing line: the per-installment amount at the most installments allowed.
+    expect(tarjeta).toHaveTextContent("desde RD$ 1,017/cuota · hasta 6 cuotas por nómina");
     expect(within(tarjeta).getByText("RD$ 6,100")).toBeInTheDocument();
     expect(within(tarjeta).getByText("Muy bueno")).toBeInTheDocument();
-    expect(within(tarjeta).getByText("Laptops · comprado en 2022")).toBeInTheDocument();
+    expect(within(tarjeta).getByText("Laptops")).toBeInTheDocument();
+    expect(within(tarjeta).getByText("Comprado en 2022")).toBeInTheDocument();
     expect(within(tarjeta).getByText("2 interesados")).toBeInTheDocument();
     // No administration side without admin data.
     expect(screen.queryByRole("radio", { name: "Vista administración" })).not.toBeInTheDocument();
@@ -150,6 +152,51 @@ describe("VentaWorkspace · colaborador", () => {
     fireEvent.click(screen.getByRole("button", { name: "Me interesa" }));
     expect(screen.getByRole("dialog")).toHaveTextContent("Solicitar compra");
     expect(screen.getByRole("button", { name: "6 cuotas" })).toBeInTheDocument();
+  });
+
+  it("filters the catalog by category and condition, and sorts it, on the client", () => {
+    const pubs = [
+      catalogo(),
+      catalogo({ id: "pub-2", numero: "PUB-0002", modelo: "Dell P2419H", categoria: "Monitores", icono: "monitor", condicion: "bueno", precio: 1500, cierraEl: "2099-12-20" }),
+      catalogo({ id: "pub-3", numero: "PUB-0003", modelo: "Galaxy A52", categoria: "Celulares", icono: "celular", condicion: "con_detalles", precio: 1800, cierraEl: "2099-12-05" }),
+    ];
+    render(<VentaWorkspace datos={datos({ catalogo: pubs }, false)} tabInicial={null} />);
+    const lista = screen.getByRole("list", { name: "Equipos publicados" });
+    const nombres = () => within(lista).getAllByRole("listitem").map((li) => li.getAttribute("aria-label"));
+
+    // Newest publication first by default.
+    expect(nombres()).toEqual(["Galaxy A52", "Dell P2419H", "ThinkPad E14"]);
+    fireEvent.change(screen.getByLabelText("Ordenar equipos"), { target: { value: "precio" } });
+    expect(nombres()).toEqual(["Dell P2419H", "Galaxy A52", "ThinkPad E14"]);
+    fireEvent.change(screen.getByLabelText("Ordenar equipos"), { target: { value: "cierre" } });
+    expect(nombres()).toEqual(["Galaxy A52", "ThinkPad E14", "Dell P2419H"]);
+
+    const categorias = screen.getByRole("group", { name: "Filtrar por categoría" });
+    fireEvent.click(within(categorias).getByRole("button", { name: /Monitores/ }));
+    expect(within(categorias).getByRole("button", { name: /Monitores/ })).toHaveAttribute("aria-pressed", "true");
+    expect(nombres()).toEqual(["Dell P2419H"]);
+
+    // Category and condition combine; nothing left offers to clear the filters.
+    fireEvent.click(within(screen.getByRole("group", { name: "Filtrar por condición" })).getByRole("button", { name: "Muy bueno" }));
+    expect(screen.queryByRole("list", { name: "Equipos publicados" })).not.toBeInTheDocument();
+    expect(screen.getByText("Ningún equipo coincide con los filtros.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Quitar filtros" }));
+    expect(within(screen.getByRole("list", { name: "Equipos publicados" })).getAllByRole("listitem")).toHaveLength(3);
+  });
+
+  it("opens a product's detail and asks to buy from it", () => {
+    render(<VentaWorkspace datos={datos({}, false)} tabInicial={null} />);
+    fireEvent.click(screen.getByRole("button", { name: "Ver detalle de ThinkPad E14" }));
+    const detalle = screen.getByRole("dialog", { name: "ThinkPad E14" });
+    expect(within(detalle).getByText("Descripción")).toBeInTheDocument();
+    expect(within(detalle).getByText("Incluye cargador")).toBeInTheDocument();
+    expect(within(detalle).getByText("Especificaciones")).toBeInTheDocument();
+    expect(within(detalle).getByText("GSB-01021")).toBeInTheDocument();
+    // One amount per allowed installment count: 6,100 / 4 = 1,525.
+    expect(within(detalle).getByText("4 cuotas de").nextSibling).toHaveTextContent("RD$ 1,525");
+    fireEvent.click(within(detalle).getByRole("button", { name: "Me interesa" }));
+    expect(screen.getByRole("dialog", { name: "Solicitar compra" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "ThinkPad E14" })).not.toBeInTheDocument();
   });
 
   it("tells non-collaborators they can't ask", () => {

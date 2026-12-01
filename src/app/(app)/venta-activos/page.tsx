@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { ShoppingBag } from "lucide-react";
 import { cargarVenta } from "./actions";
 import { VentaWorkspace, type Pestana } from "./VentaWorkspace";
 
@@ -40,9 +41,14 @@ export default async function VentaActivosPage({
   return (
     <div className="min-h-full bg-gradient-to-b from-[#04B1AF]/[0.06] via-transparent to-transparent">
       <div className="w-full min-w-0 space-y-4 p-4 sm:p-6 lg:p-8">
-        <div className="space-y-1">
-          <h1 className="text-2xl font-bold tracking-tight">Venta de activos a empleados</h1>
-          <p className="text-sm text-muted-foreground">Equipos de la empresa que ya cumplieron su ciclo, ofrecidos a colaboradores con descuento por nómina.</p>
+        <div className="flex items-start gap-3.5 sm:items-center">
+          <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#04B1AF] to-[#036E6C] text-white shadow-sm shadow-[#036E6C]/30" aria-hidden>
+            <ShoppingBag className="size-5" />
+          </span>
+          <div className="min-w-0 space-y-0.5">
+            <h1 className="text-xl font-bold tracking-tight text-[#12264a] sm:text-2xl dark:text-white">Venta de activos a empleados</h1>
+            <p className="text-sm text-muted-foreground">Equipos de la empresa que ya cumplieron su ciclo, ofrecidos a colaboradores con descuento por nómina.</p>
+          </div>
         </div>
         <VentaWorkspace datos={datos} tabInicial={tab} publicacionInicial={publicacion} activoInicial={activo} ventaInicial={venta} />
       </div>

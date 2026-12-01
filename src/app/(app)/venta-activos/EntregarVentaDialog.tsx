@@ -9,7 +9,7 @@ import { montosCuotas } from "@/lib/venta/reglas";
 import type { VentaDetalle } from "@/lib/venta/tipos";
 import { FirmaPad, type FirmaPadHandle } from "../acuses/[id]/FirmaPad";
 import { entregarVenta } from "./ventaActions";
-import { BOTON_PRIMARIO, plural } from "./piezas";
+import { BOTON_PRIMARIO, FotoVenta, plural } from "./piezas";
 
 // Delivery (Fase B, user 2026-12-01): the buyer signs on TI's screen when
 // receiving the equipment. That one signature both acknowledges receipt and
@@ -49,13 +49,23 @@ export function EntregarVentaDialog({ venta: v, onCerrar, onEntregada }: { venta
     <Dialog open onOpenChange={(o) => !o && !pendiente && onCerrar()}>
       <DialogContent className="top-1/2 max-h-[92dvh] -translate-y-1/2 gap-4 overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Entregar equipo</DialogTitle>
+          <DialogTitle className="text-lg font-bold">Entregar equipo</DialogTitle>
           <DialogDescription>
             {v.numero} · se genera el acuse de venta y Recursos Humanos recibe la orden de descuento.
           </DialogDescription>
         </DialogHeader>
 
-        <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3 gap-y-1 rounded-xl border bg-muted/30 px-4 py-3 text-sm">
+        <div className="flex items-center gap-3 rounded-2xl border bg-card p-2.5">
+          <FotoVenta url={v.fotoUrl} icono="otro" nombre={v.modelo ?? v.nombre} className="size-14 shrink-0 rounded-xl" />
+          <div className="min-w-0 text-sm">
+            <p className="truncate font-semibold">{v.modelo ?? v.nombre}</p>
+            <p className="text-xs text-muted-foreground">
+              {v.numero} · {v.comprador}
+            </p>
+          </div>
+        </div>
+
+        <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-2xl border bg-muted/30 px-4 py-3 text-sm">
           {filas.map(([k, val]) => (
             <div key={k} className="contents">
               <dt className="text-muted-foreground">{k}</dt>

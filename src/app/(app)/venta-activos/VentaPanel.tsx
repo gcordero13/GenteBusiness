@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Check, FileText, Lock, Paperclip, PackageCheck } from "lucide-react";
+import { Check, FileText, History, ListChecks, Lock, Paperclip, PackageCheck, ShieldCheck, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { mostrarGuardado } from "@/components/Guardado";
@@ -11,10 +11,10 @@ import { cn } from "@/lib/utils";
 import { formatoRD } from "@/lib/inventario/valor";
 import { CONDICIONES, ESTADOS_VENTA, PASOS_PREPARACION, montosCuotas, preparacionCompleta, type PasoPreparacion } from "@/lib/venta/reglas";
 import type { VentaDetalle } from "@/lib/venta/tipos";
-import { Insignia, Panel, fecha } from "../inventario-ti/piezas";
+import { Avatar, Insignia, Panel, fecha } from "../inventario-ti/piezas";
 import { aprobarVenta, cargarVentaDetalle, marcarPaso, rechazarVenta, registrarDescuento, subirCertificado, urlCertificado, type Resultado } from "./ventaActions";
 import { EntregarVentaDialog } from "./EntregarVentaDialog";
-import { BloqueSorteo, BOTON_PRIMARIO, Confirmar, FotoVenta, plural } from "./piezas";
+import { BloqueSorteo, BOTON_PRIMARIO, Confirmar, FotoVenta, PasosVenta, plural } from "./piezas";
 
 // Venta de activos, Fase B (user, 2026-12-01): one sale's panel in Ventas.
 // Approval (superuser), the mandatory preparation checklist, delivery with
@@ -49,11 +49,19 @@ function etiquetaEvento(tipo: string) {
   return texto.charAt(0).toUpperCase() + texto.slice(1);
 }
 
-function Seccion({ titulo, children, accion }: { titulo: string; children: React.ReactNode; accion?: React.ReactNode }) {
+/** Each step of the sale as its own card, so the panel reads as a sequence of tasks. */
+function Seccion({ titulo, children, accion, icono: Icono }: { titulo: string; children: React.ReactNode; accion?: React.ReactNode; icono?: LucideIcon }) {
   return (
-    <section className="space-y-2">
+    <section className="space-y-2.5 rounded-2xl border bg-card p-3.5 shadow-sm">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="text-[13px] font-semibold">{titulo}</h3>
+        <h3 className="flex items-center gap-2 text-[13px] font-semibold">
+          {Icono && (
+            <span className="flex size-6 items-center justify-center rounded-lg bg-[#04B1AF]/12 text-[#036E6C] dark:text-[#5fd6c6]" aria-hidden>
+              <Icono className="size-3.5" />
+            </span>
+          )}
+          {titulo}
+        </h3>
         {accion}
       </div>
       {children}
@@ -189,21 +197,26 @@ function Detalle({ v, errorCarga, onCambio }: { v: VentaDetalle; errorCarga: str
 
   return (
     <>
-      <div className="flex items-start gap-3 border-b px-5 py-4 pr-12">
-        <div className="min-w-0 space-y-1">
-          <DialogTitle className="text-base font-semibold">
-            <span className="font-mono">{v.numero}</span> · {v.comprador}
-          </DialogTitle>
-          <DialogDescription className="text-xs">
-            {[v.departamento, fecha(v.creadaAt), v.forma === "sorteo" ? `por sorteo de ${v.publicacionNumero}` : `adjudicado de ${v.publicacionNumero}`]
-              .filter(Boolean)
-              .join(" · ")}
-          </DialogDescription>
-          <Insignia tono={estado.tono}>{estado.label}</Insignia>
+      {/* Header band: who is buying, the state, and where the sale is on its path. */}
+      <div className="space-y-4 border-b bg-gradient-to-br from-[#04B1AF]/15 via-[#04B1AF]/5 to-transparent px-5 pt-5 pb-4">
+        <div className="flex items-start gap-3 pr-8">
+          <Avatar nombre={v.comprador} className="size-11 text-sm ring-2 ring-white dark:ring-zinc-900" />
+          <div className="min-w-0 space-y-1">
+            <DialogTitle className="text-base leading-tight font-semibold">
+              <span className="font-mono">{v.numero}</span> · {v.comprador}
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              {[v.departamento, fecha(v.creadaAt), v.forma === "sorteo" ? `por sorteo de ${v.publicacionNumero}` : `adjudicado de ${v.publicacionNumero}`]
+                .filter(Boolean)
+                .join(" · ")}
+            </DialogDescription>
+            <Insignia tono={estado.tono}>{estado.label}</Insignia>
+          </div>
         </div>
+        <PasosVenta estado={v.estado} />
       </div>
 
-      <div className="space-y-5 px-5 py-4">
+      <div className="flex-1 space-y-4 bg-muted/20 px-5 py-4">
         {errorCarga && (
           <p role="alert" className="text-xs text-amber-700 dark:text-amber-400">
             {errorCarga}
@@ -211,7 +224,7 @@ function Detalle({ v, errorCarga, onCambio }: { v: VentaDetalle; errorCarga: str
         )}
 
         {/* Navy like the acuse's header: the amount is what this whole flow is about. */}
-        <div className="rounded-xl bg-[#12264a] px-4 py-3 text-white">
+        <div className="rounded-2xl bg-gradient-to-br from-[#12264a] to-[#1c3a6b] px-4 py-3.5 text-white shadow-sm">
           <p className="text-xs text-white/70">Total</p>
           <p className="text-2xl font-semibold tabular-nums">{formatoRD(v.precio)}</p>
           <p className="text-xs text-white/80">
@@ -220,8 +233,8 @@ function Detalle({ v, errorCarga, onCambio }: { v: VentaDetalle; errorCarga: str
           </p>
         </div>
 
-        <div className="flex items-center gap-3 rounded-xl border p-2.5">
-          <FotoVenta url={v.fotoUrl} icono="otro" nombre={v.modelo ?? v.nombre} className="size-16 shrink-0 rounded-lg" />
+        <div className="flex items-center gap-3 rounded-2xl border bg-card p-2.5 shadow-sm">
+          <FotoVenta url={v.fotoUrl} icono="otro" nombre={v.modelo ?? v.nombre} className="size-16 shrink-0 rounded-xl" />
           <div className="min-w-0 flex-1 text-sm">
             <p className="font-medium">{v.nombre}</p>
             <p className="text-xs text-muted-foreground">
@@ -235,13 +248,13 @@ function Detalle({ v, errorCarga, onCambio }: { v: VentaDetalle; errorCarga: str
         </div>
 
         {v.estado === "rechazada" && (
-          <p className="rounded-lg bg-muted px-3 py-2 text-sm">
+          <p className="rounded-2xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-900 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
             <span className="font-medium">Rechazada.</span> {v.motivoRechazo ?? "Sin motivo registrado."}
           </p>
         )}
 
         {v.estado === "por_aprobar" && (
-          <Seccion titulo="Aprobación">
+          <Seccion titulo="Aprobación" icono={ShieldCheck}>
             {v.puede.aprobar ? (
               rechazando ? (
                 <div className="space-y-2">
@@ -294,16 +307,21 @@ function Detalle({ v, errorCarga, onCambio }: { v: VentaDetalle; errorCarga: str
         {(preparando || entregadaOMas) && (
           <Seccion
             titulo="Preparación antes de entregar"
+            icono={ListChecks}
             accion={
-              entregadaOMas && (
+              entregadaOMas ? (
                 <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                   <Lock className="size-3" aria-hidden />
                   Cerrada al entregar
                 </span>
+              ) : (
+                <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground tabular-nums">
+                  {PASOS_PREPARACION.filter((p) => v.checklist[p.clave]).length}/{PASOS_PREPARACION.length}
+                </span>
               )
             }
           >
-            <ul className="divide-y rounded-xl border">
+            <ul className="-mx-1 divide-y">
               {PASOS_PREPARACION.map((p) => {
                 const hecho = v.checklist[p.clave];
                 const sinCertificado = p.requiereCertificado && !v.certificado;
@@ -312,7 +330,7 @@ function Detalle({ v, errorCarga, onCambio }: { v: VentaDetalle; errorCarga: str
                 const bloqueado = !editable || pendiente || (sinCertificado && !hecho);
                 const idPista = `pista-${p.clave}`;
                 return (
-                  <li key={p.clave} className="space-y-1.5 px-3 py-2.5">
+                  <li key={p.clave} className="space-y-1.5 px-1 py-2.5">
                     <label className={cn("flex items-start gap-2.5 text-sm", bloqueado ? "cursor-default" : "cursor-pointer")}>
                       <input
                         type="checkbox"
@@ -387,7 +405,7 @@ function Detalle({ v, errorCarga, onCambio }: { v: VentaDetalle; errorCarga: str
         )}
 
         {entregadaOMas && (
-          <Seccion titulo="Entrega y descuento">
+          <Seccion titulo="Entrega y descuento" icono={PackageCheck}>
             <ul className="space-y-1 text-sm">
               <li>
                 Entregada {v.entregadaAt ? fecha(v.entregadaAt) : ""}
@@ -421,19 +439,19 @@ function Detalle({ v, errorCarga, onCambio }: { v: VentaDetalle; errorCarga: str
         <div className="space-y-2">
           <a
             href={`/venta-activos/acuse/${v.id}`}
-            className="inline-flex items-center gap-1 text-sm font-medium text-[#036E6C] hover:underline dark:text-[#5fd6c6]"
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border bg-card px-3 text-sm font-medium text-[#036E6C] shadow-sm transition-colors outline-none hover:bg-[#04B1AF]/8 focus-visible:ring-2 focus-visible:ring-[#04B1AF]/70 dark:text-[#5fd6c6]"
           >
             <FileText className="size-4" aria-hidden />
             Ver acuse de venta
           </a>
           {v.forma === "sorteo" && v.sorteo && (
-            <div className="overflow-hidden rounded-xl border [&>details]:border-t-0">
+            <div className="overflow-hidden rounded-2xl border bg-card [&>details]:border-t-0">
               <BloqueSorteo sorteo={v.sorteo} />
             </div>
           )}
         </div>
 
-        <Seccion titulo="Historial">
+        <Seccion titulo="Historial" icono={History}>
           {v.eventos.length === 0 ? (
             <p className="text-sm text-muted-foreground">Sin movimientos todavía.</p>
           ) : (
