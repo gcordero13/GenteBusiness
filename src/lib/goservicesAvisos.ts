@@ -13,9 +13,9 @@ export interface Destinatario {
 }
 
 /**
- * The requester, the assignee, the gestores who manage the tickets (the
- * supervisors: always, user 2026-12-01) and anyone who already wrote in the
- * ticket. Never the author.
+ * The requester, the assignee, the GoServices supervisor (the Agenda
+ * supervisor of the messenger / utility who does the work: user, 2026-12-01)
+ * and anyone who already wrote in the ticket. Never the author.
  */
 export function destinatariosMensaje(input: {
   autorId: string;
@@ -23,7 +23,8 @@ export function destinatariosMensaje(input: {
   asignadoId: string | null;
   /** Everyone who has written in this ticket's conversation. */
   comentaristas: string[];
-  gestores: string[];
+  /** Who supervises the ejecutores of this ticket (their Agenda supervisor). */
+  supervisores: string[];
 }): Destinatario[] {
   const roles = new Map<string, RolTicket>();
   const poner = (id: string | null, rol: RolTicket) => {
@@ -31,11 +32,11 @@ export function destinatariosMensaje(input: {
   };
   poner(input.solicitanteId, "solicitante");
   poner(input.asignadoId, "asignado");
-  const gestores = new Set(input.gestores);
-  input.gestores.forEach((id) => poner(id, "gestor"));
-  // A gestor who joined the conversation keeps hearing about it; any other
-  // participant is an ejecutor who was looking at it from their tasks.
-  input.comentaristas.forEach((id) => poner(id, gestores.has(id) ? "gestor" : "asignado"));
+  const supervisores = new Set(input.supervisores);
+  input.supervisores.forEach((id) => poner(id, "gestor"));
+  // A supervisor who joined the conversation keeps the Gestión link; any
+  // other participant is an ejecutor who was looking at it from their tasks.
+  input.comentaristas.forEach((id) => poner(id, supervisores.has(id) ? "gestor" : "asignado"));
   return [...roles].map(([appUserId, rol]) => ({ appUserId, rol }));
 }
 

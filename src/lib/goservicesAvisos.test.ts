@@ -9,15 +9,15 @@ import {
 } from "./goservicesAvisos";
 
 describe("destinatariosMensaje", () => {
-  it("tells the requester, the assignee and the supervisors, never the author", () => {
+  it("tells the requester, the assignee and their supervisor, never the author", () => {
     expect(
-      destinatariosMensaje({ autorId: "eje", solicitanteId: "sol", asignadoId: "eje", comentaristas: ["eje"], gestores: ["g1"] }),
+      destinatariosMensaje({ autorId: "eje", solicitanteId: "sol", asignadoId: "eje", comentaristas: ["eje"], supervisores: ["g1"] }),
     ).toEqual([
       { appUserId: "sol", rol: "solicitante" },
       { appUserId: "g1", rol: "gestor" },
     ]);
     expect(
-      destinatariosMensaje({ autorId: "g1", solicitanteId: "sol", asignadoId: "eje", comentaristas: [], gestores: ["g1", "g2"] }),
+      destinatariosMensaje({ autorId: "g1", solicitanteId: "sol", asignadoId: "eje", comentaristas: [], supervisores: ["g1", "g2"] }),
     ).toEqual([
       { appUserId: "sol", rol: "solicitante" },
       { appUserId: "eje", rol: "asignado" },
@@ -25,9 +25,9 @@ describe("destinatariosMensaje", () => {
     ]);
   });
 
-  it("tells the gestores when nobody is assigned too", () => {
+  it("tells the supervisor when nobody is assigned too", () => {
     expect(
-      destinatariosMensaje({ autorId: "sol", solicitanteId: "sol", asignadoId: null, comentaristas: [], gestores: ["g1", "g2"] }),
+      destinatariosMensaje({ autorId: "sol", solicitanteId: "sol", asignadoId: null, comentaristas: [], supervisores: ["g1", "g2"] }),
     ).toEqual([
       { appUserId: "g1", rol: "gestor" },
       { appUserId: "g2", rol: "gestor" },
@@ -36,7 +36,7 @@ describe("destinatariosMensaje", () => {
 
   it("keeps telling whoever already wrote in the ticket", () => {
     expect(
-      destinatariosMensaje({ autorId: "sol", solicitanteId: "sol", asignadoId: "eje", comentaristas: ["g1", "sol", "otro"], gestores: ["g1"] }),
+      destinatariosMensaje({ autorId: "sol", solicitanteId: "sol", asignadoId: "eje", comentaristas: ["g1", "sol", "otro"], supervisores: ["g1"] }),
     ).toEqual([
       { appUserId: "eje", rol: "asignado" },
       { appUserId: "g1", rol: "gestor" },
@@ -44,7 +44,7 @@ describe("destinatariosMensaje", () => {
     ]);
     // A gestor who is also the assignee gets the assignee's link.
     expect(
-      destinatariosMensaje({ autorId: "sol", solicitanteId: "sol", asignadoId: "g1", comentaristas: [], gestores: ["g1"] }),
+      destinatariosMensaje({ autorId: "sol", solicitanteId: "sol", asignadoId: "g1", comentaristas: [], supervisores: ["g1"] }),
     ).toEqual([{ appUserId: "g1", rol: "asignado" }]);
   });
 });

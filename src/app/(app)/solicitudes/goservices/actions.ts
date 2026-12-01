@@ -715,20 +715,51 @@ export async function addGoservicesComment(requestId: string, body: string, foto
   return {};
 }
 
-/** Active gestores of GoServices (can_authorize), without Super Admin, like the new-request notice. */
-async function gestoresGoservices(admin: ReturnType<typeof createAdminClient>): Promise<string[]> {
-  const { data: module } = await admin.from("modules").select("id").eq("key", "goservices").single();
-  if (!module?.id) return [];
-  const { data: perfiles } = await admin
-    .from("role_profile_permissions")
-    .select("role_profile_id, role_profiles!inner(name)")
-    .eq("module_id", module.id)
-    .eq("can_authorize", true)
-    .neq("role_profiles.name", "Super Admin");
-  const ids = (perfiles ?? []).map((p: { role_profile_id: string }) => p.role_profile_id);
-  if (ids.length === 0) return [];
-  const { data: usuarios } = await admin.from("app_users").select("id").in("role_profile_id", ids).eq("status", "active");
-  return (usuarios ?? []).map((u: { id: string }) => u.id);
+/**
+ * Who supervises the people doing this ticket's work (user, 2026-12-01): the
+ * Agenda supervisor (reports_to) of the assignee, or, while nobody is
+ * assigned, of the ejecutores who can take it (messenger or utility, by the
+ * ticket's type). Only supervisors with an active platform user.
+ */
+async function supervisoresGoservices(
+  admin: ReturnType<typeof createAdminClient>,
+  request: { assigned_app_user_id: string | null; request_type: string },
+): Promise<string[]> {
+  let ejecutorIds: string[] = [];
+  if (request.assigned_app_user_id) {
+    ejecutorIds = [request.assigned_app_user_id];
+  } else {
+    const { data: module } = await admin.from("modules").select("id").eq("key", "goservices").single();
+    if (!module?.id) return [];
+    const { data: perfiles } = await admin
+      .from("role_profile_permissions")
+      .select("role_profile_id")
+      .eq("module_id", module.id)
+      .eq("can_manage", true);
+    const perfilIds = (perfiles ?? []).map((p: { role_profile_id: string }) => p.role_profile_id);
+    if (perfilIds.length === 0) return [];
+    const { data: ejecutores } = await admin
+      .from("app_users")
+      .select("id, goservices_ejecutor_type")
+      .in("role_profile_id", perfilIds)
+      .eq("status", "active");
+    ejecutorIds = ((ejecutores ?? []) as { id: string; goservices_ejecutor_type: string | null }[])
+      .filter((u) => !u.goservices_ejecutor_type || u.goservices_ejecutor_type === request.request_type)
+      .map((u) => u.id);
+  }
+  if (ejecutorIds.length === 0) return [];
+
+  const { data: usuarios } = await admin.from("app_users").select("email").in("id", ejecutorIds);
+  const emails = ((usuarios ?? []) as { email: string }[]).map((u) => u.email);
+  if (emails.length === 0) return [];
+  const { data: contactos } = await admin.from("contacts").select("reports_to_id").in("email", emails);
+  const supervisorIds = [...new Set(((contactos ?? []) as { reports_to_id: string | null }[]).map((c) => c.reports_to_id).filter((x): x is string => !!x))];
+  if (supervisorIds.length === 0) return [];
+  const { data: supervisores } = await admin.from("contacts").select("email").in("id", supervisorIds).eq("status", "active");
+  const supEmails = ((supervisores ?? []) as { email: string | null }[]).map((c) => c.email).filter((e): e is string => !!e);
+  if (supEmails.length === 0) return [];
+  const { data: supUsers } = await admin.from("app_users").select("id").in("email", supEmails).eq("status", "active");
+  return ((supUsers ?? []) as { id: string }[]).map((u) => u.id);
 }
 
 interface MensajeAviso {
@@ -770,7 +801,7 @@ async function avisarMensaje(commentId: string, via: "push" | "correo"): Promise
     solicitanteId: request.requester_app_user_id,
     asignadoId: request.assigned_app_user_id,
     comentaristas: [...new Set(mensajes.map((m) => m.author_app_user_id))],
-    gestores: await gestoresGoservices(admin),
+    supervisores: await supervisoresGoservices(admin, request),
   });
   if (destinatarios.length === 0) return;
 
