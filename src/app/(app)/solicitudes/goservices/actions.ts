@@ -770,7 +770,7 @@ async function avisarMensaje(commentId: string, via: "push" | "correo"): Promise
     solicitanteId: request.requester_app_user_id,
     asignadoId: request.assigned_app_user_id,
     comentaristas: [...new Set(mensajes.map((m) => m.author_app_user_id))],
-    gestores: request.assigned_app_user_id ? [] : await gestoresGoservices(admin),
+    gestores: await gestoresGoservices(admin),
   });
   if (destinatarios.length === 0) return;
 

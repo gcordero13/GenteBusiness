@@ -13,9 +13,9 @@ export interface Destinatario {
 }
 
 /**
- * The requester, the assignee and anyone who already wrote in the ticket;
- * while nobody is assigned, also the gestores (someone has to read it).
- * Never the author.
+ * The requester, the assignee, the gestores who manage the tickets (the
+ * supervisors: always, user 2026-12-01) and anyone who already wrote in the
+ * ticket. Never the author.
  */
 export function destinatariosMensaje(input: {
   autorId: string;
@@ -32,7 +32,7 @@ export function destinatariosMensaje(input: {
   poner(input.solicitanteId, "solicitante");
   poner(input.asignadoId, "asignado");
   const gestores = new Set(input.gestores);
-  if (!input.asignadoId) input.gestores.forEach((id) => poner(id, "gestor"));
+  input.gestores.forEach((id) => poner(id, "gestor"));
   // A gestor who joined the conversation keeps hearing about it; any other
   // participant is an ejecutor who was looking at it from their tasks.
   input.comentaristas.forEach((id) => poner(id, gestores.has(id) ? "gestor" : "asignado"));
