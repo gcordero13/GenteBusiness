@@ -97,6 +97,22 @@ describe("ActaDocumentoVista", () => {
     expect(screen.queryByText("Descargar PDF")).not.toBeInTheDocument();
   });
 
+  it("shows each line's model photo, or a box with the category's initial", () => {
+    render(
+      <ActaDocumentoVista
+        vista={vista({}, {
+          items: [
+            { etiqueta: "TI-0001", nombre: "Laptop Dell", modelo: "Latitude 5440", categoria: "Laptop", identificacion: null, asignadoAt: null, fotoUrl: "https://x/lat.jpg" },
+            { etiqueta: "TI-0002", nombre: "Monitor LG", modelo: null, categoria: "Monitor", identificacion: null, asignadoAt: null, fotoUrl: null },
+          ],
+        })}
+      />,
+    );
+    expect(screen.getByRole("img", { name: "Foto de Latitude 5440" })).toHaveAttribute("src", "https://x/lat.jpg");
+    expect(screen.getByText("M")).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Foto" })).toBeInTheDocument();
+  });
+
   it("lets the person sign: Confirmar recibo stays disabled until there is a stroke", async () => {
     firmarActa.mockResolvedValue({});
     render(<ActaDocumentoVista vista={vista({ esLaPersona: true })} />);

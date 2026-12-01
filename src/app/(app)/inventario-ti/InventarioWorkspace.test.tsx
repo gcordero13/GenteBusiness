@@ -39,6 +39,7 @@ function activo(o: Partial<Activo>): Activo {
     id: "a1",
     etiqueta: "GSB-01021",
     nombre: "Laptop Tesorería 01",
+    modeloId: null,
     modelo: "ThinkPad E14",
     fabricante: "Lenovo",
     categoriaId: "cat-lap",
@@ -82,7 +83,7 @@ const activos = [
 ];
 
 const datos: DatosInventario = {
-  permisos: { ver: true, crear: true, editar: true, borrar: true, administrar: true },
+  permisos: { ver: true, crear: true, editar: true, borrar: true, administrar: true, autorizar: false },
   activos,
   contactos: [ana, beto],
   actas: [],
@@ -92,6 +93,7 @@ const datos: DatosInventario = {
     { id: "u2", nombre: "Almacén TI", esAlmacen: true },
   ],
   empresas: [{ id: "e1", nombre: "Sánchez Business & Corp", logoUrl: null }],
+  modelos: [],
 };
 
 describe("InventarioWorkspace", () => {

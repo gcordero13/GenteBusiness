@@ -148,3 +148,44 @@ export async function sendInactivosEmail(input: {
     ),
   );
 }
+
+// A payroll charge for a damaged, stolen or lost asset waiting for Recursos
+// Humanos (Incidentes y cobros, 2026-12-01).
+export async function sendCobroPorAprobarEmail(input: {
+  to: string[];
+  numero: string;
+  tipo: string;
+  /** Formatted total, or null when nothing is charged (report only). */
+  total: string | null;
+  cuotas: number;
+  url: string;
+}): Promise<void> {
+  if (input.to.length === 0) return;
+  const settings = await getEmailSettings();
+  const [transport, logoUrl] = await Promise.all([buildTransport(settings), fetchPlatformLogoUrl()]);
+  const detalle = input.total
+    ? `Se propone un cobro de <strong>${escapeHtml(input.total)}</strong> en ${input.cuotas} ${input.cuotas === 1 ? "descuento" : "cuotas"} por nómina.`
+    : "No se propone cobro: es solo para conocimiento.";
+  const html = buildBrandedEmailHtml({
+    title: `Solicitud de cobro por ${input.tipo.toLowerCase()} de equipo`,
+    bodyHtml: `
+      <p style="margin:0 0 12px;">El Departamento de Tecnología reportó el incidente <strong>${escapeHtml(input.numero)}</strong>.</p>
+      <p style="margin:0;">${detalle} Revisa la evidencia y apruébalo o recházalo.</p>
+    `,
+    ctaText: "Revisar solicitud",
+    ctaUrl: input.url,
+    logoUrl,
+    footerText: PIE,
+  });
+  await Promise.all(
+    input.to.map((to) =>
+      transport.sendMail({
+        from: fromAddress(settings),
+        to,
+        subject: `Inventario TI · Solicitud de cobro ${input.numero} por aprobar`,
+        text: `Incidente ${input.numero} (${input.tipo}). ${input.total ? `Cobro propuesto: ${input.total} en ${input.cuotas} cuota(s).` : "Sin cobro."}\n${input.url}`,
+        html,
+      }),
+    ),
+  );
+}

@@ -16,6 +16,7 @@ import {
   pieActa,
   tituloActa,
 } from "@/lib/inventario/actaTexto";
+import type { ActaDocumento } from "@/lib/inventario/tipos";
 import { firmarActa, reenviarActa, type VistaActa } from "../../inventario-ti/actions";
 import { FirmaPad, type FirmaPadHandle } from "./FirmaPad";
 
@@ -234,6 +235,9 @@ export function ActaDocumentoVista({ vista }: { vista: VistaActa }) {
                 <thead className="bg-[#12264a] text-white">
                   <tr>
                     <th scope="col" className="hidden w-10 px-2.5 py-2 font-semibold sm:table-cell">#</th>
+                    <th scope="col" className="hidden w-[66px] px-2 py-2 font-semibold sm:table-cell">
+                      <span className="sr-only">Foto</span>
+                    </th>
                     <th scope="col" className="px-2.5 py-2 font-semibold">Equipo</th>
                     <th scope="col" className="hidden w-[18%] px-2.5 py-2 font-semibold sm:table-cell">Categoría</th>
                     <th scope="col" className="w-[38%] px-2.5 py-2 font-semibold sm:w-[26%]">Identificación</th>
@@ -243,7 +247,7 @@ export function ActaDocumentoVista({ vista }: { vista: VistaActa }) {
                 <tbody>
                   {total === 0 && (
                     <tr>
-                      <td colSpan={5} className="px-2.5 py-3 text-[#5b6472]">
+                      <td colSpan={6} className="px-2.5 py-3 text-[#5b6472]">
                         Sin equipos registrados en este acuse.
                       </td>
                     </tr>
@@ -251,6 +255,9 @@ export function ActaDocumentoVista({ vista }: { vista: VistaActa }) {
                   {acta.items.map((item, i) => (
                     <tr key={`${item.etiqueta}-${i}`} className="border-t border-[#d5dae1] align-top even:bg-[#f6f8fa] print:break-inside-avoid">
                       <td className="hidden px-2.5 py-2 text-[#5b6472] sm:table-cell">{i + 1}</td>
+                      <td className="hidden px-2 py-2 sm:table-cell">
+                        <FotoLinea item={item} />
+                      </td>
                       <td className="min-w-0 px-2.5 py-2">
                         <p className="font-semibold break-words">{item.nombre || "—"}</p>
                         {item.modelo && <p className="text-xs break-words text-[#5b6472]">{item.modelo}</p>}
@@ -375,6 +382,26 @@ export function ActaDocumentoVista({ vista }: { vista: VistaActa }) {
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * The model's photo on the line (user, 2026-12-01: "una foto al modelo para
+ * que se pueda ver en el acuse"), or a box with the category's initial so the
+ * column keeps its rhythm for equipment without a catalog photo.
+ */
+function FotoLinea({ item }: { item: ActaDocumento["items"][number] }) {
+  if (item.fotoUrl) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element -- short-lived signed Supabase URL, not worth the image optimizer
+      <img src={item.fotoUrl} alt={`Foto de ${item.modelo || item.nombre}`} className="h-[38px] w-[50px] object-contain" />
+    );
+  }
+  const inicial = (item.categoria || item.nombre || "?").trim().charAt(0).toUpperCase() || "?";
+  return (
+    <span aria-hidden className="flex h-[38px] w-[50px] items-center justify-center rounded border border-[#d5dae1] bg-[#f3f5f8] text-sm font-bold text-[#5b6472]">
+      {inicial}
+    </span>
   );
 }
 

@@ -108,6 +108,46 @@ async function asegurarCatalogo(
   return { ids: new Map(despues.filas.map((f) => [claveNombre(f.nombre), f.id])) };
 }
 
+/** Same key as the unique index of inv_modelos: name + manufacturer, ignoring case. */
+const claveModelo = (nombre: string, fabricante: string | null) => `${nombre.trim().toLowerCase()}|${(fabricante ?? "").trim().toLowerCase()}`;
+
+/**
+ * The catalog model of each (model, manufacturer) the file brings, creating
+ * the ones that don't exist yet (with the row's category), so imported assets
+ * are standardised like the ones created by hand. Returns key → model.
+ */
+async function asegurarModelos(
+  admin: Admin,
+  pedidos: { nombre: string; fabricante: string | null; categoriaId: string | null }[],
+): Promise<{ modelos: Map<string, { id: string; nombre: string }>; error?: string }> {
+  const leer = async () => {
+    const filas = await todas<{ id: string; nombre: string; fabricante: string | null }>((d, h) =>
+      admin.from("inv_modelos").select("id, nombre, fabricante").order("id").range(d, h),
+    );
+    return new Map(filas.map((f) => [claveModelo(f.nombre, f.fabricante), { id: f.id, nombre: f.nombre }]));
+  };
+  try {
+    const conocidos = await leer();
+    const crear = new Map<string, { nombre: string; fabricante: string | null; categoria_id: string | null }>();
+    for (const p of pedidos) {
+      const k = claveModelo(p.nombre, p.fabricante);
+      if (!conocidos.has(k) && !crear.has(k)) crear.set(k, { nombre: p.nombre, fabricante: p.fabricante, categoria_id: p.categoriaId });
+    }
+    if (crear.size === 0) return { modelos: conocidos };
+    for (const lote of trozos([...crear.values()], LOTE)) {
+      const { error } = await admin.from("inv_modelos").insert(lote);
+      // The unique index is on an expression, so there's no upsert target:
+      // when the batch fails (someone created one of them meanwhile), go row
+      // by row and skip the duplicates. A model that still fails leaves its
+      // assets with the text model only, as before the catalog existed.
+      if (error) for (const fila of lote) await admin.from("inv_modelos").insert(fila);
+    }
+    return { modelos: await leer() };
+  } catch (e) {
+    return { modelos: new Map(), error: e instanceof Error ? e.message : "No se pudieron leer los modelos." };
+  }
+}
+
 interface Existente {
   id: string;
   etiqueta: string;
@@ -140,6 +180,13 @@ export async function importarActivos(
   if (cats.error) return { error: `No se pudieron crear las categorías: ${cats.error}` };
   const ubis = await asegurarCatalogo(admin, "inv_ubicaciones", nombresUbi, () => ({}));
   if (ubis.error) return { error: `No se pudieron crear las ubicaciones: ${ubis.error}` };
+  const pedidosModelo = validas.flatMap((f) => {
+    const nombre = texto(f.modelo, 200);
+    const cat = texto(f.categoria, 120);
+    return nombre ? [{ nombre, fabricante: texto(f.fabricante, 200), categoriaId: (cat && cats.ids.get(claveNombre(cat))) || null }] : [];
+  });
+  const mods = await asegurarModelos(admin, pedidosModelo);
+  if (mods.error) return { error: `No se pudieron crear los modelos: ${mods.error}` };
 
   // 2. What exists now: assets by tag, valid contacts and companies, so a
   // stale or tampered id becomes "no holder" instead of failing a whole batch.
@@ -174,6 +221,13 @@ export async function importarActivos(
     };
     poner("modelo", texto(f.modelo, 200));
     poner("fabricante", texto(f.fabricante, 200));
+    const modeloTexto = texto(f.modelo, 200);
+    const modelo = modeloTexto ? mods.modelos.get(claveModelo(modeloTexto, texto(f.fabricante, 200))) : undefined;
+    if (modelo) {
+      // The catalog's spelling wins, so "latitude 5440" joins "Latitude 5440".
+      datos.modelo_id = modelo.id;
+      datos.modelo = modelo.nombre;
+    }
     poner("serie", texto(f.serie, 200));
     poner("mac", texto(f.mac, 100)?.toUpperCase());
     poner("imei", texto(f.imei, 100));

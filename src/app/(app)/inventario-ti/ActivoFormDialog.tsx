@@ -1,15 +1,19 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useId, useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { mostrarGuardado } from "@/components/Guardado";
 import { ESTADOS } from "@/lib/inventario/estados";
-import type { Activo, Categoria, Empresa, EstadoActivo, Ubicacion } from "@/lib/inventario/tipos";
+import type { Activo, Categoria, Empresa, EstadoActivo, Modelo, Ubicacion } from "@/lib/inventario/tipos";
 import { borrarActivo, guardarActivo } from "./actions";
+import { FotoModelo } from "./FotoModelo";
 
 const CAMPO = "h-9 w-full rounded-lg border border-input bg-background px-2.5 text-sm";
+/** The "Otro (escribir)" choice: a model typed by hand, outside the catalog. */
+const OTRO = "__otro";
 
 function Campo({ etiqueta, children, ancho }: { etiqueta: string; children: React.ReactNode; ancho?: boolean }) {
   return (
@@ -21,9 +25,13 @@ function Campo({ etiqueta, children, ancho }: { etiqueta: string; children: Reac
 }
 
 // New asset or edit one. The state of a held asset isn't editable here: it
-// changes by retiring it (so its history and acts stay right).
+// changes by retiring it (so its history and acts stay right). The model is
+// picked from the catalog (Ajustes → Modelos) so the same equipment is named
+// the same way and its photo reaches the acuse; "Otro (escribir)" keeps the
+// free text for assets that have no catalog model.
 export function ActivoFormDialog({
   activo,
+  modelos = [],
   categorias,
   ubicaciones,
   empresas,
@@ -32,6 +40,7 @@ export function ActivoFormDialog({
   onBorrado,
 }: {
   activo: Activo | null;
+  modelos?: Modelo[];
   categorias: Categoria[];
   ubicaciones: Ubicacion[];
   empresas: Empresa[];
@@ -43,6 +52,8 @@ export function ActivoFormDialog({
   const [f, setF] = useState({
     etiqueta: activo?.etiqueta ?? "",
     nombre: activo?.nombre ?? "",
+    // A catalog model, OTRO (free text in `modelo`) or "" (none).
+    modeloId: activo?.modeloId ?? (activo?.modelo ? OTRO : ""),
     modelo: activo?.modelo ?? "",
     fabricante: activo?.fabricante ?? "",
     categoriaId: activo?.categoriaId ?? "",
@@ -66,6 +77,26 @@ export function ActivoFormDialog({
     setF((v) => ({ ...v, [k]: e.target.value }));
   const asignado = activo?.estado === "asignado";
   const categoria = categorias.find((c) => c.id === f.categoriaId);
+  const idModelo = useId();
+  const modeloElegido = modelos.find((m) => m.id === f.modeloId) ?? null;
+  // The catalog grouped by category, in the categories' order; models whose
+  // category is gone or unset go last.
+  const gruposModelos = [
+    ...categorias.map((c) => ({ etiqueta: c.nombre, modelos: modelos.filter((m) => m.categoriaId === c.id) })),
+    { etiqueta: "Sin categoría", modelos: modelos.filter((m) => !categorias.some((c) => c.id === m.categoriaId)) },
+  ].filter((g) => g.modelos.length > 0);
+
+  /** Picking a catalog model fills the manufacturer and category still empty. */
+  function elegirModelo(e: React.ChangeEvent<HTMLSelectElement>) {
+    const id = e.target.value;
+    const m = modelos.find((x) => x.id === id);
+    setF((v) => ({
+      ...v,
+      modeloId: id,
+      fabricante: m && !v.fabricante.trim() ? (m.fabricante ?? "") : v.fabricante,
+      categoriaId: m && !v.categoriaId ? (m.categoriaId ?? "") : v.categoriaId,
+    }));
+  }
 
   function guardar() {
     setError(null);
@@ -78,7 +109,8 @@ export function ActivoFormDialog({
         id: activo?.id,
         etiqueta: f.etiqueta,
         nombre: f.nombre,
-        modelo: f.modelo,
+        modeloId: modeloElegido?.id ?? null,
+        modelo: modeloElegido ? modeloElegido.nombre : f.modeloId === OTRO ? f.modelo : null,
         fabricante: f.fabricante,
         categoriaId: f.categoriaId || null,
         serie: f.serie,
@@ -155,9 +187,40 @@ export function ActivoFormDialog({
               </select>
             )}
           </Campo>
-          <Campo etiqueta="Modelo">
-            <input className={CAMPO} value={f.modelo} onChange={poner("modelo")} placeholder="Dell Latitude 5440" />
-          </Campo>
+          <div className="space-y-1">
+            <label htmlFor={idModelo} className="text-xs font-medium text-muted-foreground">
+              Modelo
+            </label>
+            <div className="flex items-center gap-2">
+              {modeloElegido && (
+                <FotoModelo
+                  url={modeloElegido.fotoUrl}
+                  icono={categorias.find((c) => c.id === modeloElegido.categoriaId)?.icono ?? "otro"}
+                  nombre={modeloElegido.nombre}
+                  className="size-9"
+                />
+              )}
+              <select id={idModelo} className={CAMPO} value={f.modeloId} onChange={elegirModelo}>
+                <option value="">Sin modelo</option>
+                {gruposModelos.map((g) => (
+                  <optgroup key={g.etiqueta} label={g.etiqueta}>
+                    {g.modelos.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.fabricante ? `${m.nombre} · ${m.fabricante}` : m.nombre}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+                <option value={OTRO}>Otro (escribir)</option>
+              </select>
+            </div>
+            {f.modeloId === OTRO && (
+              <input aria-label="Modelo (escrito)" className={CAMPO} value={f.modelo} onChange={poner("modelo")} placeholder="Dell Latitude 5440" />
+            )}
+            <Link href="/inventario-ti/ajustes" className="text-[11px] font-medium text-[#036E6C] hover:underline dark:text-[#5fd6c6]">
+              Crear modelos en Ajustes
+            </Link>
+          </div>
           <Campo etiqueta="Fabricante">
             <input className={CAMPO} value={f.fabricante} onChange={poner("fabricante")} />
           </Campo>

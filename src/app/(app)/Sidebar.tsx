@@ -26,6 +26,7 @@ import {
   Package,
   Palmtree,
   PartyPopper,
+  ReceiptText,
   Settings,
   ShieldCheck,
   ShoppingCart,
@@ -180,6 +181,7 @@ export function Sidebar({
   canManageServiciosGenerales,
   canViewAprendizaje,
   canViewInventarioTi = false,
+  canAuthorizeInventarioTi = false,
   onLogout,
   onNavigate,
 }: {
@@ -207,6 +209,8 @@ export function Sidebar({
   canManageServiciosGenerales: boolean;
   canViewAprendizaje: boolean;
   canViewInventarioTi?: boolean;
+  /** Recursos Humanos: approves payroll charges for damaged / lost IT equipment. */
+  canAuthorizeInventarioTi?: boolean;
   onLogout: () => Promise<void>;
   onNavigate?: () => void;
 }) {
@@ -264,6 +268,11 @@ export function Sidebar({
   const mantenimientosLinks: NavLink[] = [
     ...(canViewMaintenance ? [{ href: "/maintenance", label: "Mantenimiento de TI", icon: Wrench }] : []),
     ...(canViewInventarioTi ? [{ href: "/inventario-ti", label: "Inventario de TI", icon: Monitor }] : []),
+    // Approvers who can't see the inventory itself still need to reach the
+    // charges waiting for them; TI reaches them from the inventory header.
+    ...(canAuthorizeInventarioTi && !canViewInventarioTi
+      ? [{ href: "/inventario-ti/incidentes", label: "Cobros de equipos", icon: ReceiptText }]
+      : []),
     ...(canViewServiciosGenerales
       ? [{ href: "/servicios-generales", label: "Servicios Generales", icon: HardHat }]
       : []),

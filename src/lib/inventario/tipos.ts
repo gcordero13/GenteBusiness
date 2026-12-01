@@ -48,10 +48,30 @@ export interface Contacto {
   inactivoDesde: string | null;
 }
 
+/**
+ * A catalog model (user, 2026-12-01): assets pick one so the same equipment
+ * is named the same way everywhere, and its photo shows on the act.
+ */
+export interface Modelo {
+  id: string;
+  nombre: string;
+  fabricante: string | null;
+  categoriaId: string | null;
+  numeroModelo: string | null;
+  /** Short-lived signed URL of the photo (private bucket); null = no photo. */
+  fotoUrl: string | null;
+  notas: string | null;
+  /** How many assets use it (it can only be deleted at 0). */
+  activos: number;
+}
+
 export interface Activo {
   id: string;
   etiqueta: string;
   nombre: string;
+  /** The catalog model; null = none linked (then `modelo` is free text). */
+  modeloId: string | null;
+  /** The model's name as text: the catalog model's name when linked. */
   modelo: string | null;
   fabricante: string | null;
   categoriaId: string | null;
@@ -105,6 +125,8 @@ export interface ActaItem {
   asignadoAt: string | null;
   /** Delivery acts: when this line was signed (null = pending). Return acts: always null. */
   firmadoAt?: string | null;
+  /** Signed URL of the model's photo as it was when the line was added; null = none. */
+  fotoUrl?: string | null;
 }
 
 /** Everything the act document and its PDF need. */
@@ -128,4 +150,54 @@ export interface PermisosInventario {
   editar: boolean;
   borrar: boolean;
   administrar: boolean;
+  /** "Autorizar": approves or rejects payroll charges (Recursos Humanos). */
+  autorizar: boolean;
+}
+
+// ── Incidents and payroll charges (Fase 3, user 2026-12-01) ─────────────
+
+export type TipoIncidente = "dano" | "robo" | "perdida";
+export type EstadoIncidente = "borrador" | "rrhh" | "aprobado" | "rechazado" | "cobrado";
+export type BaseCobro = "libros" | "estimado";
+
+export interface Incidente {
+  id: string;
+  numero: string;
+  tipo: TipoIncidente;
+  estado: EstadoIncidente;
+  /** YYYY-MM-DD */
+  fechaIncidente: string;
+  descripcion: string;
+  activoId: string;
+  activo: {
+    etiqueta: string;
+    nombre: string;
+    modelo: string | null;
+    categoria: string | null;
+    identificacion: string | null;
+    costo: number | null;
+    fechaCompra: string | null;
+    vidaUtilMeses: number | null;
+  };
+  contactoId: string | null;
+  persona: { nombre: string; puesto: string | null; departamento: string | null; empresa: string | null } | null;
+  /** The company named on the charge request (the asset's, else the person's). */
+  empresa: string;
+  base: BaseCobro;
+  valorLibros: number;
+  montoEstimado: number | null;
+  justificacion: string | null;
+  /** 100, 50 or 0 */
+  porcentaje: number;
+  /** 1, 2, 3 or 6 */
+  cuotas: number;
+  total: number;
+  evidencias: { id: string; nombre: string; esDenuncia: boolean }[];
+  creadoPor: string;
+  creadoAt: string;
+  enviadoAt: string | null;
+  resueltoPor: string | null;
+  resueltoAt: string | null;
+  motivoRechazo: string | null;
+  cobradoAt: string | null;
 }

@@ -10,6 +10,7 @@ function activo(parcial: Partial<Activo>): Activo {
     id: "a1",
     etiqueta: "GSB-0001",
     nombre: "Laptop Dell Latitude",
+    modeloId: null,
     modelo: "Latitude 5440",
     fabricante: "Dell",
     categoriaId: "c1",

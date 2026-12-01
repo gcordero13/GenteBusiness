@@ -7,6 +7,7 @@ function activo(o: Partial<Activo> = {}): Activo {
     id: "a",
     etiqueta: "GB-0001",
     nombre: "Laptop",
+    modeloId: null,
     modelo: null,
     fabricante: null,
     categoriaId: null,

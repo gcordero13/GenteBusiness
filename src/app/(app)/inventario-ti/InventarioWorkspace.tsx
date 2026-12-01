@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { AlertTriangle, Download, LogIn, Plus, Search, Settings2, Upload, X } from "lucide-react";
+import { AlertTriangle, Download, LogIn, Plus, ReceiptText, Search, Settings2, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ESTADOS } from "@/lib/inventario/estados";
@@ -114,6 +114,10 @@ export function InventarioWorkspace({
           <p className="text-sm text-muted-foreground">Equipos de tecnología, a quién están asignados y sus acuses de recibo.</p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <a href="/inventario-ti/incidentes" className="inline-flex h-8 items-center gap-1.5 rounded-lg border bg-background px-3 text-sm font-medium hover:bg-muted">
+            <ReceiptText className="size-4" aria-hidden />
+            Incidentes
+          </a>
           <a href="/api/inventario-ti/export" className="inline-flex h-8 items-center gap-1.5 rounded-lg border bg-background px-3 text-sm font-medium hover:bg-muted">
             <Download className="size-4" aria-hidden />
             Exportar CSV
@@ -282,6 +286,7 @@ export function InventarioWorkspace({
           onEntregar={() => setEntregar({ activoIds: [activo.id] })}
           onRecibir={() => activo.contactoId && setRetirar({ contactoId: activo.contactoId, activoIds: [activo.id] })}
           onVerPersona={(id) => abrirPersona(id)}
+          fotoUrl={datos.modelos.find((m) => m.id === activo.modeloId)?.fotoUrl ?? null}
         />
       )}
       {persona && (
@@ -300,6 +305,7 @@ export function InventarioWorkspace({
       {formulario && (
         <ActivoFormDialog
           activo={formulario.activo}
+          modelos={datos.modelos}
           categorias={categorias}
           ubicaciones={ubicaciones}
           empresas={empresas}

@@ -91,7 +91,9 @@ async function contarCursos(supabase: Supabase, userId: string): Promise<Pendien
 // whoever can retire it, and my own delivery acts waiting for my signature.
 async function contarInventario(supabase: Supabase): Promise<PendienteInicio[]> {
   const { data, error } = await supabase.rpc("inventario_resumen_campana");
-  const fila = (data as { personas_por_retirar: number; mis_acuses_pendientes: number }[] | null)?.[0];
+  // cobros_por_aprobar arrived with the incidents migration; until it runs the
+  // column is missing, so it counts as 0 instead of breaking the bell.
+  const fila = (data as { personas_por_retirar: number; mis_acuses_pendientes: number; cobros_por_aprobar?: number }[] | null)?.[0];
   if (error || !fila) return [];
   return [
     {
@@ -109,6 +111,14 @@ async function contarInventario(supabase: Supabase): Promise<PendienteInicio[]> 
       nota: "Inventario de TI",
       alerta: false,
       href: "/mis-equipos",
+    },
+    {
+      clave: "inventario-cobros",
+      titulo: (fila.cobros_por_aprobar ?? 0) === 1 ? "Cobro de equipo por aprobar" : "Cobros de equipo por aprobar",
+      n: fila.cobros_por_aprobar ?? 0,
+      nota: "Inventario de TI",
+      alerta: false,
+      href: "/inventario-ti/incidentes",
     },
   ];
 }

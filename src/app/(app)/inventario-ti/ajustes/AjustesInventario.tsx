@@ -1,18 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { MapPin, Plus, Save, Tags, Trash2, Warehouse } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { mostrarGuardado } from "@/components/Guardado";
-import type { Categoria, Ubicacion } from "@/lib/inventario/tipos";
+import type { Categoria, Modelo, Ubicacion } from "@/lib/inventario/tipos";
 import { IconoActivo } from "../piezas";
 import { borrarCategoria, borrarUbicacion, guardarCategoria, guardarUbicacion } from "./actions";
+import { SELECT_CLASES, Tarjeta, enUso, useAccion } from "./comun";
+import { ModelosCard } from "./ModelosCard";
 
-// Ajustes of the IT inventory (can_manage): categories with their useful
-// life and icon, and locations with the one IT storeroom. Each row saves on
-// its own so a typo in one doesn't hold back the others.
+// Ajustes of the IT inventory (can_manage): the catalog of models (with the
+// photo shown on the acuse), categories with their useful life and icon, and
+// locations with the one IT storeroom. Each row saves on its own so a typo in
+// one doesn't hold back the others.
 
 export const ICONOS_CATEGORIA: { valor: string; label: string }[] = [
   { valor: "laptop", label: "Laptop" },
@@ -27,52 +29,6 @@ export const ICONOS_CATEGORIA: { valor: string; label: string }[] = [
   { valor: "gps", label: "GPS" },
   { valor: "otro", label: "Otro" },
 ];
-
-type Resultado = { error?: string };
-
-/** Runs a server action, shows its error in the card and the "Guardado" pill on success. */
-function useAccion() {
-  const [pendiente, iniciar] = useTransition();
-  const [error, setError] = useState<string | null>(null);
-  function correr(accion: () => Promise<Resultado>, alTerminar?: () => void, aviso = "Guardado") {
-    setError(null);
-    iniciar(async () => {
-      const r = await accion();
-      if (r.error) {
-        setError(r.error);
-        return;
-      }
-      mostrarGuardado(aviso);
-      alTerminar?.();
-    });
-  }
-  return { pendiente, error, setError, correr };
-}
-
-const SELECT_CLASES =
-  "h-8 w-full rounded-lg border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30";
-
-function Tarjeta({ icono, titulo, descripcion, error, children }: { icono: React.ReactNode; titulo: string; descripcion: string; error: string | null; children: React.ReactNode }) {
-  return (
-    <section className="rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
-      <div className="mb-4 flex items-start gap-3">
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#04B1AF]/12 text-[#036E6C] dark:text-[#5fd6c6]">{icono}</span>
-        <div className="min-w-0">
-          <h2 className="font-semibold">{titulo}</h2>
-          <p className="text-sm text-muted-foreground">{descripcion}</p>
-        </div>
-      </div>
-      {error && (
-        <p role="alert" className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
-          {error}
-        </p>
-      )}
-      {children}
-    </section>
-  );
-}
-
-const enUso = (n: number) => (n === 1 ? "1 equipo" : `${n} equipos`);
 
 // ── Categorías ───────────────────────────────────────────────────────────
 
@@ -359,11 +315,14 @@ function Ubicaciones({ ubicaciones, uso }: { ubicaciones: Ubicacion[]; uso: Reco
 }
 
 export function AjustesInventario({
+  modelos,
   categorias,
   ubicaciones,
   usoCategorias,
   usoUbicaciones,
 }: {
+  /** Omitted: the models card isn't shown. */
+  modelos?: Modelo[];
   categorias: Categoria[];
   ubicaciones: Ubicacion[];
   usoCategorias: Record<string, number>;
@@ -377,6 +336,7 @@ export function AjustesInventario({
         </Link>
         <h1 className="mt-1 text-2xl font-semibold tracking-tight">Ajustes del inventario</h1>
       </div>
+      {modelos && <ModelosCard modelos={modelos} categorias={categorias} />}
       <Categorias categorias={categorias} uso={usoCategorias} />
       <Ubicaciones ubicaciones={ubicaciones} uso={usoUbicaciones} />
     </div>

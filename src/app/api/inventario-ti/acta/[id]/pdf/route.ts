@@ -28,6 +28,28 @@ async function bajarFirma(path: string | null): Promise<Uint8Array | null> {
 }
 
 /**
+ * The model photos of the act's lines, aligned with them. Each distinct photo
+ * is downloaded once (lines of the same model share it); one that fails just
+ * leaves its line with the placeholder box.
+ */
+async function bajarFotos(paths: (string | null)[]): Promise<(Uint8Array | null)[]> {
+  const admin = createAdminClient();
+  const porPath = new Map<string, Promise<Uint8Array | null>>();
+  for (const p of paths) {
+    if (!p || porPath.has(p)) continue;
+    porPath.set(
+      p,
+      admin.storage
+        .from("inventario-modelos")
+        .download(p)
+        .then(async ({ data }) => (data ? new Uint8Array(await data.arrayBuffer()) : null))
+        .catch(() => null),
+    );
+  }
+  return Promise.all(paths.map((p) => (p ? porPath.get(p)! : null)));
+}
+
+/**
  * The act as a PDF, generated on the fly. cargarActa applies the same rule as
  * the /acuses page (TI with "Ver", or the person in the act) and returns null
  * for anyone else, so the act can't be downloaded by guessing its id.
@@ -37,8 +59,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   const datos = await cargarActa(id);
   if (!datos) return NextResponse.json({ error: "Acuse no encontrado." }, { status: 404 });
 
-  const [logo, firmaPersona] = await Promise.all([bajarLogo(datos.logoUrl), bajarFirma(datos.firmaPath)]);
-  const pdf = await generarActaPdf(datos.documento, { logo, firmaPersona });
+  const [logo, firmaPersona, fotos] = await Promise.all([bajarLogo(datos.logoUrl), bajarFirma(datos.firmaPath), bajarFotos(datos.fotoPaths)]);
+  const pdf = await generarActaPdf(datos.documento, { logo, firmaPersona, fotos });
 
   // Act numbers are plain (e.g. "ACT-E-2026-0001"), but strip anything that could break the header just in case.
   const nombre = datos.documento.numero.replace(/[^\w.-]+/g, "_") || "acuse";

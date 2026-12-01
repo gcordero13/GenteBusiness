@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PDFDocument } from "pdf-lib";
+import { PDFDocument, PDFName, PDFStream } from "pdf-lib";
 import { generarActaPdf } from "./actaPdf";
 import type { ActaDocumento, ActaItem } from "./tipos";
 
@@ -95,5 +95,24 @@ describe("generarActaPdf", () => {
 
     const vacio = await generarActaPdf({ ...ACTA, items: [] });
     expect((await PDFDocument.load(vacio)).getPageCount()).toBe(1);
+  });
+
+  it("draws each line's model photo, a placeholder without one, and skips unreadable photos", async () => {
+    const items = [item(1), item(2), item(3), item(4)];
+    // Lines 1 and 3 share the same model photo; line 2 has none; line 4's is broken.
+    const fotos = [PNG_1X1, null, PNG_1X1, new Uint8Array([1, 2, 3, 4])];
+    const conFotos = await PDFDocument.load(await generarActaPdf({ ...ACTA, items }, { fotos }));
+    const sinFotos = await PDFDocument.load(await generarActaPdf({ ...ACTA, items }));
+    // Rows are as tall with a photo as with its placeholder: the layout doesn't move.
+    expect(conFotos.getPageCount()).toBe(sinFotos.getPageCount());
+    // The shared photo is embedded once: as many image objects as a single
+    // photo adds (an RGBA PNG is an image plus its alpha mask).
+    const imagenes = (d: PDFDocument) =>
+      d.context.enumerateIndirectObjects().filter(([, o]) => o instanceof PDFStream && o.dict.get(PDFName.of("Subtype")) === PDFName.of("Image")).length;
+    const una = await PDFDocument.load(await generarActaPdf({ ...ACTA, items: [item(1)] }, { fotos: [PNG_1X1] }));
+    const ninguna = await PDFDocument.load(await generarActaPdf({ ...ACTA, items: [item(1)] }));
+    const porFoto = imagenes(una) - imagenes(ninguna);
+    expect(porFoto).toBeGreaterThan(0);
+    expect(imagenes(conFotos) - imagenes(sinFotos)).toBe(porFoto);
   });
 });

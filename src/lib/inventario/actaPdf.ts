@@ -34,11 +34,14 @@ const CONTENT_W = W - 2 * M;
 const BOTTOM = M + 12;
 const FOOTER_Y = M - 18;
 
-// "#", Equipo, Categoría, Identificación, Asignado — adds up to CONTENT_W.
-const COLS = [24, 186, 90, 152, 80];
+// "#", Foto, Equipo, Categoría, Identificación, Asignado — adds up to CONTENT_W.
+const COLS = [20, 48, 180, 76, 128, 80];
 const CELL_PAD_X = 6;
 const CELL_PAD_Y = 5;
 const HEADER_ROW_H = 20;
+// The model's photo, contained in a 4:3 box (same proportion as on screen).
+const FOTO_W = 40;
+const FOTO_H = 30;
 
 // Common non-WinAnsi characters get a readable stand-in instead of vanishing.
 const SUSTITUTOS: Record<string, string> = {
@@ -55,6 +58,13 @@ export interface ActaPdfOpciones {
   logo?: Uint8Array | null;
   firmaPersona?: Uint8Array | null;
   firmaTecnico?: Uint8Array | null;
+  /**
+   * The model photo of each line, aligned with acta.items (null = none: a box
+   * with the category's initial is drawn). PNG or JPEG; anything else is
+   * treated as missing. Lines of the same model may share one array, which
+   * is then embedded once.
+   */
+  fotos?: (Uint8Array | null)[];
 }
 
 /**
@@ -176,6 +186,15 @@ export async function generarActaPdf(acta: ActaDocumento, opts: ActaPdfOpciones 
     embedImagen(doc, opts.firmaPersona),
     embedImagen(doc, opts.firmaTecnico),
   ]);
+  const embebidas = new Map<Uint8Array, Promise<PDFImage | null>>();
+  const fotos = await Promise.all(
+    acta.items.map((_, i) => {
+      const bytes = opts.fotos?.[i];
+      if (!bytes) return null;
+      if (!embebidas.has(bytes)) embebidas.set(bytes, embedImagen(doc, bytes));
+      return embebidas.get(bytes)!;
+    }),
+  );
 
   const numero = s(acta.numero);
   const tituloSeguro = s(titulo);
@@ -283,7 +302,7 @@ export async function generarActaPdf(acta: ActaDocumento, opts: ActaPdfOpciones 
   for (let i = 0; i < COLS.length; i++) colX.push(i === 0 ? M : colX[i - 1] + COLS[i - 1]);
   const encabezadoTabla = () => {
     page.drawRectangle({ x: M, y: y - HEADER_ROW_H, width: CONTENT_W, height: HEADER_ROW_H, color: NAVY });
-    ["#", "Equipo", "Categoría", "Identificación", "Asignado"].forEach((t, i) => {
+    ["#", "", "Equipo", "Categoría", "Identificación", "Asignado"].forEach((t, i) => {
       texto(t, colX[i] + CELL_PAD_X, y - 13.5, bold, 8.5, WHITE);
     });
     y -= HEADER_ROW_H;
@@ -295,28 +314,48 @@ export async function generarActaPdf(acta: ActaDocumento, opts: ActaPdfOpciones 
     const lineas = (t: string, font: PDFFont, size: number, color: RGB, c: number): Celda[] =>
       envolver(t, font, size, anchoCelda(c)).map((l) => ({ texto: l, font, size, color }));
     const equipo: Celda[] = [
-      ...lineas(s(item.nombre) || "—", bold, 9, INK, 1),
-      ...(item.modelo && s(item.modelo) ? lineas(s(item.modelo), helv, 8, GREY, 1) : []),
-      ...(s(item.etiqueta) ? lineas(s(item.etiqueta), bold, 8, TEAL, 1) : []),
+      ...lineas(s(item.nombre) || "—", bold, 9, INK, 2),
+      ...(item.modelo && s(item.modelo) ? lineas(s(item.modelo), helv, 8, GREY, 2) : []),
+      ...(s(item.etiqueta) ? lineas(s(item.etiqueta), bold, 8, TEAL, 2) : []),
     ];
     const identificacion = s(item.identificacion);
     return [
       lineas(String(i + 1), helv, 8.5, GREY, 0),
+      // The photo column is drawn as an image, not text.
+      [],
       equipo,
-      lineas(s(item.categoria) || "—", helv, 8.5, INK, 2),
-      identificacion ? lineas(identificacion, helv, 8.5, INK, 3) : lineas("Serial no registrado", helv, 8.5, GREY, 3),
+      lineas(s(item.categoria) || "—", helv, 8.5, INK, 3),
+      identificacion ? lineas(identificacion, helv, 8.5, INK, 4) : lineas("Serial no registrado", helv, 8.5, GREY, 4),
       [
-        ...lineas(item.asignadoAt ? s(fechaCortaActa(item.asignadoAt)) : "—", helv, 8.5, INK, 4),
+        ...lineas(item.asignadoAt ? s(fechaCortaActa(item.asignadoAt)) : "—", helv, 8.5, INK, 5),
         // A person's act grows over time: each line says whether it's signed.
         ...(acta.tipo === "entrega"
           ? item.firmadoAt
-            ? lineas(s(`Firmado ${fechaCortaActa(item.firmadoAt)}`), bold, 7.5, TEAL, 4)
-            : lineas("Pendiente de firma", bold, 7.5, GREY, 4)
+            ? lineas(s(`Firmado ${fechaCortaActa(item.firmadoAt)}`), bold, 7.5, TEAL, 5)
+            : lineas("Pendiente de firma", bold, 7.5, GREY, 5)
           : []),
       ],
     ];
   };
   const altoCeldas = (celdas: Celda[]) => celdas.reduce((h, c) => h + c.size * 1.3, 0);
+  // Every row is at least as tall as the photo box.
+  const altoFila = (celdas: Celda[][]) => Math.max(FOTO_H, ...celdas.map(altoCeldas)) + 2 * CELL_PAD_Y;
+
+  /** The line's model photo, or a box with the category's initial when it has none. */
+  const dibujarFoto = (i: number, top: number) => {
+    const x = colX[1] + (COLS[1] - FOTO_W) / 2;
+    const yBox = top - CELL_PAD_Y - FOTO_H;
+    const foto = fotos[i];
+    if (foto) {
+      const d = foto.scaleToFit(FOTO_W, FOTO_H);
+      page.drawImage(foto, { x: x + (FOTO_W - d.width) / 2, y: yBox + (FOTO_H - d.height) / 2, width: d.width, height: d.height });
+      return;
+    }
+    page.drawRectangle({ x, y: yBox, width: FOTO_W, height: FOTO_H, color: BOX, borderColor: RULE, borderWidth: 0.6 });
+    const item = acta.items[i];
+    const inicial = (s(item.categoria) || s(item.nombre) || "?").charAt(0).toUpperCase();
+    texto(inicial, x + (FOTO_W - bold.widthOfTextAtSize(inicial, 11)) / 2, yBox + FOTO_H / 2 - 4, bold, 11, GREY);
+  };
 
   if (total === 0) {
     asegurar(HEADER_ROW_H + 24);
@@ -326,13 +365,14 @@ export async function generarActaPdf(acta: ActaDocumento, opts: ActaPdfOpciones 
   } else {
     // Keep the header together with at least the first row.
     const primera = celdasFila(0);
-    asegurar(HEADER_ROW_H + Math.max(...primera.map(altoCeldas)) + 2 * CELL_PAD_Y);
+    asegurar(HEADER_ROW_H + altoFila(primera));
     encabezadoTabla();
     for (let i = 0; i < total; i++) {
       const celdas = i === 0 ? primera : celdasFila(i);
-      const alto = Math.max(...celdas.map(altoCeldas)) + 2 * CELL_PAD_Y;
+      const alto = altoFila(celdas);
       if (asegurar(alto)) encabezadoTabla();
       if (i % 2 === 1) page.drawRectangle({ x: M, y: y - alto, width: CONTENT_W, height: alto, color: ZEBRA });
+      dibujarFoto(i, y);
       celdas.forEach((lineasCelda, c) => {
         let ly = y - CELL_PAD_Y;
         for (const l of lineasCelda) {

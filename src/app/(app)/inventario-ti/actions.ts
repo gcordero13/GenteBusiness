@@ -14,6 +14,7 @@ import type {
   Empresa,
   EstadoActa,
   EstadoActivo,
+  Modelo,
   PermisosInventario,
   TipoActa,
   Ubicacion,
@@ -45,6 +46,7 @@ async function sesion() {
     editar: Boolean(f?.can_edit),
     borrar: Boolean(f?.can_delete),
     administrar: Boolean(f?.can_manage),
+    autorizar: Boolean(f?.can_authorize),
   };
   return { user, permisos };
 }
@@ -130,6 +132,7 @@ interface ActivoRow {
   id: string;
   etiqueta: string;
   nombre: string;
+  modelo_id: string | null;
   modelo: string | null;
   fabricante: string | null;
   categoria_id: string | null;
@@ -154,7 +157,7 @@ interface ActivoRow {
 }
 
 const ACTIVO_SELECT =
-  "id, etiqueta, nombre, modelo, fabricante, categoria_id, serie, mac, imei, imei2, company_id, ubicacion_id, estado, contacto_id, puesto, asignado_at, prestamo_hasta, acta_entrega_id, fecha_compra, costo, garantia_meses, orden_compra, proveedor, notas";
+  "id, etiqueta, nombre, modelo_id, modelo, fabricante, categoria_id, serie, mac, imei, imei2, company_id, ubicacion_id, estado, contacto_id, puesto, asignado_at, prestamo_hasta, acta_entrega_id, fecha_compra, costo, garantia_meses, orden_compra, proveedor, notas";
 
 export interface DatosInventario {
   permisos: PermisosInventario;
@@ -164,6 +167,30 @@ export interface DatosInventario {
   categorias: Categoria[];
   ubicaciones: Ubicacion[];
   empresas: Empresa[];
+  modelos: Modelo[];
+}
+
+/** Bucket of the catalog models' photos (private: read through signed URLs). */
+const BUCKET_MODELOS = "inventario-modelos";
+
+/** Signed URLs (1 h) for photo paths, in one request; path -> URL. */
+async function urlsFirmadas(admin: Admin, paths: (string | null | undefined)[]): Promise<Map<string, string>> {
+  const unicos = [...new Set(paths.filter((p): p is string => !!p))];
+  const urls = new Map<string, string>();
+  if (unicos.length === 0) return urls;
+  const { data } = await admin.storage.from(BUCKET_MODELOS).createSignedUrls(unicos, 3600);
+  for (const d of data ?? []) if (d.path && d.signedUrl) urls.set(d.path, d.signedUrl);
+  return urls;
+}
+
+interface ModeloRow {
+  id: string;
+  nombre: string;
+  fabricante: string | null;
+  categoria_id: string | null;
+  numero_modelo: string | null;
+  foto_path: string | null;
+  notas: string | null;
 }
 
 export async function cargarInventario(): Promise<DatosInventario | null> {
@@ -171,7 +198,7 @@ export async function cargarInventario(): Promise<DatosInventario | null> {
   if (!permisos.ver) return null;
   const admin = createAdminClient();
 
-  const [activosRows, actasRows, itemsRows, { data: cats }, { data: ubis }, { data: emps }, contactos] = await Promise.all([
+  const [activosRows, actasRows, itemsRows, { data: cats }, { data: ubis }, { data: emps }, contactos, { data: mods }] = await Promise.all([
     todas<ActivoRow>((d, h) =>
       admin.from("inv_activos").select(ACTIVO_SELECT).order("etiqueta").range(d, h) as unknown as PromiseLike<{
         data: ActivoRow[] | null;
@@ -198,6 +225,7 @@ export async function cargarInventario(): Promise<DatosInventario | null> {
     admin.from("inv_ubicaciones").select("id, nombre, es_almacen").order("nombre"),
     admin.from("companies").select("id, name, logo_url").order("name"),
     cargarContactos(admin),
+    admin.from("inv_modelos").select("id, nombre, fabricante, categoria_id, numero_modelo, foto_path, notas").order("nombre"),
   ]);
 
   const categorias: Categoria[] = ((cats ?? []) as { id: string; nombre: string; vida_util_meses: number; icono: string }[]).map((c) => ({
@@ -215,6 +243,21 @@ export async function cargarInventario(): Promise<DatosInventario | null> {
     id: e.id,
     nombre: e.name,
     logoUrl: e.logo_url,
+  }));
+
+  const modelosRows = (mods ?? []) as ModeloRow[];
+  const fotoDe = await urlsFirmadas(admin, modelosRows.map((m) => m.foto_path));
+  const usoModelo = new Map<string, number>();
+  for (const a of activosRows) if (a.modelo_id) usoModelo.set(a.modelo_id, (usoModelo.get(a.modelo_id) ?? 0) + 1);
+  const modelos: Modelo[] = modelosRows.map((m) => ({
+    id: m.id,
+    nombre: m.nombre,
+    fabricante: m.fabricante,
+    categoriaId: m.categoria_id,
+    numeroModelo: m.numero_modelo,
+    fotoUrl: m.foto_path ? (fotoDe.get(m.foto_path) ?? null) : null,
+    notas: m.notas,
+    activos: usoModelo.get(m.id) ?? 0,
   }));
 
   const contactoDe = new Map(contactos.map((c) => [c.id, c]));
@@ -244,6 +287,7 @@ export async function cargarInventario(): Promise<DatosInventario | null> {
     categorias,
     ubicaciones,
     empresas,
+    modelos,
   };
 }
 
@@ -262,6 +306,7 @@ function aActivo(
     id: r.id,
     etiqueta: r.etiqueta,
     nombre: r.nombre,
+    modeloId: r.modelo_id,
     modelo: r.modelo,
     fabricante: r.fabricante,
     categoriaId: r.categoria_id,
@@ -388,6 +433,12 @@ export interface ActivoInput {
   /** Empty = next GSB tag. */
   etiqueta?: string;
   nombre: string;
+  /**
+   * The catalog model. Set: its name becomes the asset's text model, and its
+   * manufacturer/category fill the asset's when those are empty. null: no
+   * catalog model (the free-text `modelo` is kept). Omitted: left as it is.
+   */
+  modeloId?: string | null;
   modelo?: string | null;
   fabricante?: string | null;
   categoriaId: string | null;
@@ -445,6 +496,19 @@ export async function guardarActivo(input: ActivoInput): Promise<Resultado & { i
   };
   const etiqueta = limpio(input.etiqueta)?.toUpperCase();
   if (etiqueta) fila.etiqueta = etiqueta;
+
+  if (input.modeloId) {
+    const { data: modelo } = await admin.from("inv_modelos").select("nombre, fabricante, categoria_id").eq("id", input.modeloId).maybeSingle();
+    if (!modelo) return { error: "Ese modelo ya no existe en el catálogo. Recarga la página." };
+    // The text column keeps the catalog's spelling so lists, exports and
+    // acts all name the model the same way.
+    fila.modelo_id = input.modeloId;
+    fila.modelo = modelo.nombre;
+    fila.fabricante = fila.fabricante ?? modelo.fabricante ?? null;
+    fila.categoria_id = fila.categoria_id ?? modelo.categoria_id ?? null;
+  } else if (input.modeloId === null) {
+    fila.modelo_id = null;
+  }
 
   if (input.id) {
     const { data: actual } = await admin.from("inv_activos").select("estado, contacto_id, puesto").eq("id", input.id).maybeSingle();
@@ -552,6 +616,7 @@ async function crearActa(
     .select("id, numero")
     .single();
   if (error || !acta) return { error: error?.message ?? "No se pudo crear el acta." };
+  const fotoDe = await fotosDeModelos(admin, input.activos);
   const { error: itemsError } = await admin.from("inv_acta_items").insert(
     input.activos.map((a, i) => ({
       acta_id: acta.id,
@@ -562,6 +627,7 @@ async function crearActa(
       categoria: a.categoria_id ? (input.categoriaDe.get(a.categoria_id) ?? null) : null,
       identificacion: identificacion(a),
       asignado_at: input.tipo === "entrega" ? ahora : a.asignado_at,
+      foto_path: a.modelo_id ? (fotoDe.get(a.modelo_id) ?? null) : null,
       orden: i,
     })),
   );
@@ -570,6 +636,17 @@ async function crearActa(
     return { error: itemsError.message };
   }
   return { id: acta.id as string, numero: acta.numero as string };
+}
+
+/**
+ * The current photo of each asset's catalog model (model id -> path). Act
+ * lines copy it when they're added, so the act keeps showing what was signed.
+ */
+async function fotosDeModelos(admin: Admin, activos: Pick<ActivoRow, "modelo_id">[]): Promise<Map<string, string>> {
+  const ids = [...new Set(activos.map((a) => a.modelo_id).filter((x): x is string => !!x))];
+  if (ids.length === 0) return new Map();
+  const { data } = await admin.from("inv_modelos").select("id, foto_path").in("id", ids);
+  return new Map(((data ?? []) as { id: string; foto_path: string | null }[]).filter((m) => m.foto_path).map((m) => [m.id, m.foto_path!]));
 }
 
 async function categoriasPorId(admin: Admin): Promise<Map<string, string>> {
@@ -628,6 +705,7 @@ async function sincronizarActaPersona(
   const faltan = suyos.filter((a) => !yaEstan.has(a.id));
   let orden = existentes.reduce((m, l) => Math.max(m, l.orden), -1);
   if (faltan.length) {
+    const fotoDe = await fotosDeModelos(admin, faltan);
     const { error } = await admin.from("inv_acta_items").insert(
       faltan.map((a) => ({
         acta_id: acta!.id,
@@ -638,6 +716,7 @@ async function sincronizarActaPersona(
         categoria: a.categoria_id ? (categoriaDe.get(a.categoria_id) ?? null) : null,
         identificacion: identificacion(a),
         asignado_at: a.asignado_at,
+        foto_path: a.modelo_id ? (fotoDe.get(a.modelo_id) ?? null) : null,
         orden: ++orden,
       })),
     );
@@ -925,9 +1004,20 @@ export async function cargarActa(id: string) {
   if (!permisos.ver && !esLaPersona) return null;
 
   const [{ data: items }, { data: empresa }] = await Promise.all([
-    admin.from("inv_acta_items").select("etiqueta, nombre, modelo, categoria, identificacion, asignado_at, firmado_at").eq("acta_id", id).order("orden"),
+    admin.from("inv_acta_items").select("etiqueta, nombre, modelo, categoria, identificacion, asignado_at, firmado_at, foto_path").eq("acta_id", id).order("orden"),
     acta.company_id ? admin.from("companies").select("name, logo_url").eq("id", acta.company_id).maybeSingle() : Promise.resolve({ data: null }),
   ]);
+  const filasItems = (items ?? []) as {
+    etiqueta: string;
+    nombre: string;
+    modelo: string | null;
+    categoria: string | null;
+    identificacion: string | null;
+    asignado_at: string | null;
+    firmado_at: string | null;
+    foto_path: string | null;
+  }[];
+  const fotoUrl = await urlsFirmadas(admin, filasItems.map((i) => i.foto_path));
 
   const documento: ActaDocumento = {
     id: acta.id,
@@ -946,23 +1036,24 @@ export async function cargarActa(id: string) {
     },
     empresa: (empresa as { name: string } | null)?.name ?? contacto?.empresa ?? "Sánchez Business & Corp",
     tecnicoNombre: acta.tecnico_nombre,
-    items: ((items ?? []) as { etiqueta: string; nombre: string; modelo: string | null; categoria: string | null; identificacion: string | null; asignado_at: string | null; firmado_at: string | null }[]).map(
-      (i) => ({
-        etiqueta: i.etiqueta,
-        nombre: i.nombre,
-        modelo: i.modelo,
-        categoria: i.categoria,
-        identificacion: i.identificacion,
-        asignadoAt: i.asignado_at,
-        firmadoAt: acta.tipo === "entrega" ? i.firmado_at : null,
-      }),
-    ),
+    items: filasItems.map((i) => ({
+      etiqueta: i.etiqueta,
+      nombre: i.nombre,
+      modelo: i.modelo,
+      categoria: i.categoria,
+      identificacion: i.identificacion,
+      asignadoAt: i.asignado_at,
+      firmadoAt: acta.tipo === "entrega" ? i.firmado_at : null,
+      fotoUrl: i.foto_path ? (fotoUrl.get(i.foto_path) ?? null) : null,
+    })),
   };
   return {
     documento,
     esLaPersona,
     permisos,
     firmaPath: acta.firma_path,
+    /** Storage paths of the line photos, aligned with documento.items (the PDF embeds them). */
+    fotoPaths: filasItems.map((i) => i.foto_path),
     logoUrl: (empresa as { logo_url: string | null } | null)?.logo_url ?? null,
     contacto,
   };
