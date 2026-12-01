@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { sincronizarActas } from "../actions";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { EstadoActivo } from "@/lib/inventario/tipos";
@@ -303,6 +304,14 @@ export async function importarActivos(
     ...actualizados.map((u) => ({ activo_id: u.id, tipo: "importado", detalle: "Actualizado desde Snipe-IT", app_user_id: user.id })),
   ];
   for (const lote of trozos(eventos, LOTE)) await admin.from("inv_eventos").insert(lote);
+
+  // 8. Everything a person holds goes on their single delivery act (pending
+  // their signature); nobody is emailed — TI sends it when it's time.
+  const titulares = [...new Set(asignaciones.map((a) => a.contactoId))];
+  if (titulares.length) {
+    const r = await sincronizarActas(titulares);
+    if (r.error) fallos.push(`Acuses: ${r.error}`);
+  }
 
   revalidatePath("/inventario-ti");
 

@@ -79,7 +79,8 @@ describe("ActaDocumentoVista", () => {
     expect(screen.getByText("1 de diciembre de 2026")).toBeInTheDocument();
     expect(screen.getByText("Asignado a")).toBeInTheDocument();
     expect(screen.getByText("2 activos")).toBeInTheDocument();
-    expect(screen.getByText("Pendiente de firma", { selector: "span" })).toBeInTheDocument();
+    // The signature block and every unsigned line of the act say it.
+    expect(screen.getAllByText("Pendiente de firma").length).toBeGreaterThan(1);
 
     const condiciones = screen.getByRole("heading", { name: "Condiciones de uso y responsabilidad" }).nextElementSibling!;
     expect(condiciones.querySelectorAll("li")).toHaveLength(5);

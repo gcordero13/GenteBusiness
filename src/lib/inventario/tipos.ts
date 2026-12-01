@@ -103,6 +103,8 @@ export interface ActaItem {
   categoria: string | null;
   identificacion: string | null;
   asignadoAt: string | null;
+  /** Delivery acts: when this line was signed (null = pending). Return acts: always null. */
+  firmadoAt?: string | null;
 }
 
 /** Everything the act document and its PDF need. */

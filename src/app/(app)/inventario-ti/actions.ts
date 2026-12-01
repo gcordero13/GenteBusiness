@@ -178,19 +178,19 @@ export async function cargarInventario(): Promise<DatosInventario | null> {
         error: unknown;
       }>,
     ),
-    todas<{ id: string; numero: string; tipo: TipoActa; contacto_id: string; fecha: string; estado: EstadoActa }>((d, h) =>
+    todas<{ id: string; numero: string; tipo: TipoActa; contacto_id: string; actualizado_at: string; estado: EstadoActa }>((d, h) =>
       admin
         .from("inv_actas")
-        .select("id, numero, tipo, contacto_id, fecha, estado")
-        .order("fecha", { ascending: false })
+        .select("id, numero, tipo, contacto_id, actualizado_at, estado")
+        .order("actualizado_at", { ascending: false })
         .range(d, h) as unknown as PromiseLike<{
-        data: { id: string; numero: string; tipo: TipoActa; contacto_id: string; fecha: string; estado: EstadoActa }[] | null;
+        data: { id: string; numero: string; tipo: TipoActa; contacto_id: string; actualizado_at: string; estado: EstadoActa }[] | null;
         error: unknown;
       }>,
     ),
-    todas<{ acta_id: string }>((d, h) =>
-      admin.from("inv_acta_items").select("acta_id").range(d, h) as unknown as PromiseLike<{
-        data: { acta_id: string }[] | null;
+    todas<{ acta_id: string; activo_id: string | null; firmado_at: string | null }>((d, h) =>
+      admin.from("inv_acta_items").select("acta_id, activo_id, firmado_at").range(d, h) as unknown as PromiseLike<{
+        data: { acta_id: string; activo_id: string | null; firmado_at: string | null }[] | null;
         error: unknown;
       }>,
     ),
@@ -218,13 +218,18 @@ export async function cargarInventario(): Promise<DatosInventario | null> {
   }));
 
   const contactoDe = new Map(contactos.map((c) => [c.id, c]));
-  const estadoActa = new Map(actasRows.map((a) => [a.id, a.estado]));
+  // Each line of a person's act knows whether it was signed: that's the
+  // asset's "Acuse" (one act per person, lines added and removed over time).
+  const lineaFirmada = new Map<string, EstadoActa>();
   const itemsPorActa = new Map<string, number>();
-  for (const i of itemsRows) itemsPorActa.set(i.acta_id, (itemsPorActa.get(i.acta_id) ?? 0) + 1);
+  for (const i of itemsRows) {
+    itemsPorActa.set(i.acta_id, (itemsPorActa.get(i.acta_id) ?? 0) + 1);
+    if (i.activo_id) lineaFirmada.set(`${i.acta_id}:${i.activo_id}`, i.firmado_at ? "firmado" : "pendiente");
+  }
 
   return {
     permisos,
-    activos: activosRows.map((r) => aActivo(r, { categorias, ubicaciones, empresas, contactoDe, estadoActa })),
+    activos: activosRows.map((r) => aActivo(r, { categorias, ubicaciones, empresas, contactoDe, lineaFirmada })),
     contactos,
     actas: actasRows.map((a) => ({
       id: a.id,
@@ -232,7 +237,7 @@ export async function cargarInventario(): Promise<DatosInventario | null> {
       tipo: a.tipo,
       contactoId: a.contacto_id,
       persona: contactoDe.get(a.contacto_id)?.nombre ?? "—",
-      fecha: a.fecha,
+      fecha: a.actualizado_at,
       estado: a.estado,
       equipos: itemsPorActa.get(a.id) ?? 0,
     })),
@@ -249,7 +254,7 @@ function aActivo(
     ubicaciones: Ubicacion[];
     empresas: Empresa[];
     contactoDe: Map<string, Contacto>;
-    estadoActa: Map<string, EstadoActa>;
+    lineaFirmada: Map<string, EstadoActa>;
   },
 ): Activo {
   const cat = ctx.categorias.find((c) => c.id === r.categoria_id);
@@ -278,7 +283,7 @@ function aActivo(
     asignadoAt: r.asignado_at,
     prestamoHasta: r.prestamo_hasta,
     actaEntregaId: r.acta_entrega_id,
-    acuse: r.acta_entrega_id ? (ctx.estadoActa.get(r.acta_entrega_id) ?? null) : null,
+    acuse: r.acta_entrega_id ? (ctx.lineaFirmada.get(`${r.acta_entrega_id}:${r.id}`) ?? null) : null,
     fechaCompra: r.fecha_compra,
     costo: r.costo === null ? null : Number(r.costo),
     garantiaMeses: r.garantia_meses,
@@ -572,6 +577,108 @@ async function categoriasPorId(admin: Admin): Promise<Map<string, string>> {
   return new Map(((data ?? []) as { id: string; nombre: string }[]).map((c) => [c.id, c.nombre]));
 }
 
+/**
+ * The person's single delivery act (user, 2026-12-01): created the first time
+ * and kept in step with everything they hold — lines for equipment they got
+ * (pending until they sign) are added, lines for what they no longer have are
+ * removed. Signed only while every line is signed. The assignment history
+ * (inv_asignaciones) and the return acts keep the past.
+ */
+async function sincronizarActaPersona(
+  admin: Admin,
+  contacto: Contacto,
+  tecnico: { id: string; nombre: string } | null,
+  notas: string | null = null,
+): Promise<{ id: string; numero: string; nuevas: { etiqueta: string; nombre: string }[] } | { error: string } | null> {
+  const [{ data: actual }, { data: filas }, categoriaDe] = await Promise.all([
+    admin.from("inv_actas").select("id, numero").eq("tipo", "entrega").eq("contacto_id", contacto.id).maybeSingle(),
+    admin.from("inv_activos").select(ACTIVO_SELECT).eq("contacto_id", contacto.id).order("asignado_at"),
+    categoriasPorId(admin),
+  ]);
+  const suyos = (filas ?? []) as ActivoRow[];
+  if (!actual && suyos.length === 0) return null;
+
+  let acta = actual as { id: string; numero: string } | null;
+  if (!acta) {
+    const { data: numero, error: numError } = await admin.rpc("inv_numero_acta", { p_tipo: "entrega" });
+    if (numError || !numero) return { error: "No se pudo numerar el acuse." };
+    const { data, error } = await admin
+      .from("inv_actas")
+      .insert({
+        numero,
+        tipo: "entrega",
+        contacto_id: contacto.id,
+        company_id: contacto.empresaId,
+        tecnico_app_user_id: tecnico?.id ?? null,
+        tecnico_nombre: tecnico?.nombre ?? "Departamento de Tecnología",
+        estado: "pendiente",
+      })
+      .select("id, numero")
+      .single();
+    if (error || !data) return { error: error?.message ?? "No se pudo crear el acuse." };
+    acta = data as { id: string; numero: string };
+  }
+
+  const { data: lineas } = await admin.from("inv_acta_items").select("id, activo_id, orden").eq("acta_id", acta.id);
+  const existentes = (lineas ?? []) as { id: string; activo_id: string | null; orden: number }[];
+  const tiene = new Set(suyos.map((a) => a.id));
+  const sobran = existentes.filter((l) => !l.activo_id || !tiene.has(l.activo_id)).map((l) => l.id);
+  if (sobran.length) await admin.from("inv_acta_items").delete().in("id", sobran);
+  const yaEstan = new Set(existentes.map((l) => l.activo_id));
+  const faltan = suyos.filter((a) => !yaEstan.has(a.id));
+  let orden = existentes.reduce((m, l) => Math.max(m, l.orden), -1);
+  if (faltan.length) {
+    const { error } = await admin.from("inv_acta_items").insert(
+      faltan.map((a) => ({
+        acta_id: acta!.id,
+        activo_id: a.id,
+        etiqueta: a.etiqueta,
+        nombre: a.nombre,
+        modelo: a.modelo,
+        categoria: a.categoria_id ? (categoriaDe.get(a.categoria_id) ?? null) : null,
+        identificacion: identificacion(a),
+        asignado_at: a.asignado_at,
+        orden: ++orden,
+      })),
+    );
+    if (error) return { error: error.message };
+  }
+  if (suyos.length) await admin.from("inv_activos").update({ acta_entrega_id: acta.id }).in("id", suyos.map((a) => a.id));
+
+  const { count: sinFirmar } = await admin
+    .from("inv_acta_items")
+    .select("id", { count: "exact", head: true })
+    .eq("acta_id", acta.id)
+    .is("firmado_at", null);
+  await admin
+    .from("inv_actas")
+    .update({
+      estado: (sinFirmar ?? 0) > 0 ? "pendiente" : "firmado",
+      actualizado_at: new Date().toISOString(),
+      company_id: contacto.empresaId,
+      // Whoever delivered last signs "Entregado por".
+      ...(tecnico && faltan.length ? { tecnico_app_user_id: tecnico.id, tecnico_nombre: tecnico.nombre } : {}),
+      ...(notas ? { notas } : {}),
+    })
+    .eq("id", acta.id);
+  return { id: acta.id, numero: acta.numero, nuevas: faltan.map((a) => ({ etiqueta: a.etiqueta, nombre: a.nombre })) };
+}
+
+/** Brings these people's delivery acts in step with what they hold (after an import). */
+export async function sincronizarActas(contactoIds: string[]): Promise<Resultado> {
+  const { permisos } = await sesion();
+  if (!permisos.editar && !permisos.administrar) return { error: SIN_PERMISO };
+  const admin = createAdminClient();
+  for (const id of [...new Set(contactoIds)].slice(0, 5000)) {
+    const contacto = await contactoPorId(admin, id);
+    if (!contacto) continue;
+    const r = await sincronizarActaPersona(admin, contacto, null);
+    if (r && "error" in r) return { error: r.error };
+  }
+  revalidar();
+  return {};
+}
+
 export interface EntregarInput {
   destino: { tipo: "persona"; contactoId: string } | { tipo: "puesto"; ubicacionId: string; extension?: string | null };
   activoIds: string[];
@@ -627,17 +734,6 @@ export async function entregarEquipos(input: EntregarInput): Promise<Resultado &
   const contacto = await contactoPorId(admin, input.destino.contactoId);
   if (!contacto || !contacto.activo) return { error: "Esa persona no está activa en la Agenda." };
 
-  const acta = await crearActa(admin, {
-    tipo: "entrega",
-    contacto,
-    tecnico,
-    activos,
-    categoriaDe: await categoriasPorId(admin),
-    estado: "pendiente",
-    notas: limpio(input.notas),
-  });
-  if ("error" in acta) return { error: acta.error };
-
   // Where the equipment lives now: Kexford people work at Kexford; what
   // leaves the IT storeroom goes to the main office; otherwise it stays put.
   const esKexford = (contacto.empresa ?? "").toLowerCase().includes("kexford");
@@ -652,11 +748,13 @@ export async function entregarEquipos(input: EntregarInput): Promise<Resultado &
         ubicacion_id: ubicacion,
         asignado_at: ahora,
         prestamo_hasta: input.prestamoHasta,
-        acta_entrega_id: acta.id,
         updated_at: ahora,
       })
       .eq("id", a.id);
   }
+  // The new equipment joins the person's single act, pending their signature.
+  const acta = await sincronizarActaPersona(admin, contacto, tecnico, limpio(input.notas));
+  if (!acta || "error" in acta) return { error: acta?.error ?? "No se pudo actualizar el acuse." };
   await admin
     .from("inv_asignaciones")
     .insert(ids.map((id) => ({ activo_id: id, contacto_id: contacto.id, desde: ahora, acta_entrega_id: acta.id, registrado_por: user.id })));
@@ -776,6 +874,8 @@ export async function retirarEquipos(input: RetirarInput): Promise<Resultado & {
     }
   }
 
+  // What left goes off the person's act; the history and the return act keep it.
+  await sincronizarActaPersona(admin, contacto, null);
   revalidar();
   return { actaId: actaId ?? undefined, alPuesto };
 }
@@ -805,6 +905,7 @@ interface ActaRow {
   firmado_at: string | null;
   firma_path: string | null;
   notas: string | null;
+  actualizado_at: string;
 }
 
 /** The act plus who may see it; null when it doesn't exist or isn't theirs. */
@@ -814,7 +915,7 @@ export async function cargarActa(id: string) {
   const admin = createAdminClient();
   const { data } = await admin
     .from("inv_actas")
-    .select("id, numero, tipo, contacto_id, company_id, fecha, tecnico_nombre, estado, firmado_at, firma_path, notas")
+    .select("id, numero, tipo, contacto_id, company_id, fecha, tecnico_nombre, estado, firmado_at, firma_path, notas, actualizado_at")
     .eq("id", id)
     .maybeSingle();
   if (!data) return null;
@@ -824,7 +925,7 @@ export async function cargarActa(id: string) {
   if (!permisos.ver && !esLaPersona) return null;
 
   const [{ data: items }, { data: empresa }] = await Promise.all([
-    admin.from("inv_acta_items").select("etiqueta, nombre, modelo, categoria, identificacion, asignado_at").eq("acta_id", id).order("orden"),
+    admin.from("inv_acta_items").select("etiqueta, nombre, modelo, categoria, identificacion, asignado_at, firmado_at").eq("acta_id", id).order("orden"),
     acta.company_id ? admin.from("companies").select("name, logo_url").eq("id", acta.company_id).maybeSingle() : Promise.resolve({ data: null }),
   ]);
 
@@ -832,7 +933,8 @@ export async function cargarActa(id: string) {
     id: acta.id,
     numero: acta.numero,
     tipo: acta.tipo,
-    fecha: acta.fecha,
+    // A person's delivery act is kept up to date: its date is the last change.
+    fecha: acta.tipo === "entrega" ? acta.actualizado_at : acta.fecha,
     estado: acta.estado,
     firmadoAt: acta.firmado_at,
     notas: acta.notas,
@@ -844,8 +946,16 @@ export async function cargarActa(id: string) {
     },
     empresa: (empresa as { name: string } | null)?.name ?? contacto?.empresa ?? "Sánchez Business & Corp",
     tecnicoNombre: acta.tecnico_nombre,
-    items: ((items ?? []) as { etiqueta: string; nombre: string; modelo: string | null; categoria: string | null; identificacion: string | null; asignado_at: string | null }[]).map(
-      (i) => ({ etiqueta: i.etiqueta, nombre: i.nombre, modelo: i.modelo, categoria: i.categoria, identificacion: i.identificacion, asignadoAt: i.asignado_at }),
+    items: ((items ?? []) as { etiqueta: string; nombre: string; modelo: string | null; categoria: string | null; identificacion: string | null; asignado_at: string | null; firmado_at: string | null }[]).map(
+      (i) => ({
+        etiqueta: i.etiqueta,
+        nombre: i.nombre,
+        modelo: i.modelo,
+        categoria: i.categoria,
+        identificacion: i.identificacion,
+        asignadoAt: i.asignado_at,
+        firmadoAt: acta.tipo === "entrega" ? i.firmado_at : null,
+      }),
     ),
   };
   return {
@@ -891,9 +1001,20 @@ export async function firmarActa(id: string, pngDataUrl: string): Promise<Result
   const path = `actas/${id}/persona-${Date.now()}.png`;
   const { error: upError } = await admin.storage.from("inventario-firmas").upload(path, bytes, { contentType: "image/png" });
   if (upError) return { error: "No se pudo guardar la firma." };
+  // The signature covers the lines still pending; it's kept with that list.
+  const ahora = new Date().toISOString();
+  const { data: pendientes } = await admin.from("inv_acta_items").select("id, etiqueta, nombre").eq("acta_id", id).is("firmado_at", null).order("orden");
+  const lineas = (pendientes ?? []) as { id: string; etiqueta: string; nombre: string }[];
+  const { data: firma, error: firmaError } = await admin
+    .from("inv_actas_firmas")
+    .insert({ acta_id: id, firma_path: path, firmado_at: ahora, firmado_por: (await sesion()).user?.id ?? null, equipos: lineas.map((l) => `${l.etiqueta} · ${l.nombre}`) })
+    .select("id")
+    .single();
+  if (firmaError || !firma) return { error: "No se pudo guardar la firma." };
+  if (lineas.length) await admin.from("inv_acta_items").update({ firmado_at: ahora, firma_id: firma.id }).in("id", lineas.map((l) => l.id));
   const { data: updated, error } = await admin
     .from("inv_actas")
-    .update({ estado: "firmado", firmado_at: new Date().toISOString(), firma_path: path })
+    .update({ estado: "firmado", firmado_at: ahora, firma_path: path })
     .eq("id", id)
     .eq("estado", "pendiente")
     .select("id");

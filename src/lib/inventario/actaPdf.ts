@@ -305,7 +305,15 @@ export async function generarActaPdf(acta: ActaDocumento, opts: ActaPdfOpciones 
       equipo,
       lineas(s(item.categoria) || "—", helv, 8.5, INK, 2),
       identificacion ? lineas(identificacion, helv, 8.5, INK, 3) : lineas("Serial no registrado", helv, 8.5, GREY, 3),
-      lineas(item.asignadoAt ? s(fechaCortaActa(item.asignadoAt)) : "—", helv, 8.5, INK, 4),
+      [
+        ...lineas(item.asignadoAt ? s(fechaCortaActa(item.asignadoAt)) : "—", helv, 8.5, INK, 4),
+        // A person's act grows over time: each line says whether it's signed.
+        ...(acta.tipo === "entrega"
+          ? item.firmadoAt
+            ? lineas(s(`Firmado ${fechaCortaActa(item.firmadoAt)}`), bold, 7.5, TEAL, 4)
+            : lineas("Pendiente de firma", bold, 7.5, GREY, 4)
+          : []),
+      ],
     ];
   };
   const altoCeldas = (celdas: Celda[]) => celdas.reduce((h, c) => h + c.size * 1.3, 0);

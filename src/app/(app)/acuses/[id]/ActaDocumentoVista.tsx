@@ -259,12 +259,20 @@ export function ActaDocumentoVista({ vista }: { vista: VistaActa }) {
                         <p className="text-xs text-[#5b6472] sm:hidden">
                           {item.categoria || "—"} · Asignado {item.asignadoAt ? fechaCortaActa(item.asignadoAt) : "—"}
                         </p>
+                        {acta.tipo === "entrega" && (
+                          <span className="sm:hidden">
+                            <EstadoLinea firmadoAt={item.firmadoAt ?? null} />
+                          </span>
+                        )}
                       </td>
                       <td className="hidden px-2.5 py-2 break-words sm:table-cell">{item.categoria || "—"}</td>
                       <td className="px-2.5 py-2 break-words">
                         {item.identificacion || <span className="text-[#5b6472]">Serial no registrado</span>}
                       </td>
-                      <td className="hidden px-2.5 py-2 sm:table-cell">{item.asignadoAt ? fechaCortaActa(item.asignadoAt) : "—"}</td>
+                      <td className="hidden px-2.5 py-2 sm:table-cell">
+                        {item.asignadoAt ? fechaCortaActa(item.asignadoAt) : "—"}
+                        {acta.tipo === "entrega" && <EstadoLinea firmadoAt={item.firmadoAt ?? null} />}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -367,5 +375,14 @@ export function ActaDocumentoVista({ vista }: { vista: VistaActa }) {
         )}
       </div>
     </div>
+  );
+}
+
+/** One line of a person's act: signed (and when) or still waiting for the signature. */
+function EstadoLinea({ firmadoAt }: { firmadoAt: string | null }) {
+  return firmadoAt ? (
+    <span className="block text-[11px] font-semibold text-emerald-700">Firmado {fechaCortaActa(firmadoAt)}</span>
+  ) : (
+    <span className="block text-[11px] font-semibold text-amber-700">Pendiente de firma</span>
   );
 }
