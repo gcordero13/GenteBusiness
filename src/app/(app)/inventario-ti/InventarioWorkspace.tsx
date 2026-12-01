@@ -262,8 +262,8 @@ export function InventarioWorkspace({
               type="search"
               value={busquedaPersonas}
               onChange={(e) => setBusquedaPersonas(e.target.value)}
-              placeholder={tab === "personas" ? "Buscar persona o departamento…" : "Buscar acta o persona…"}
-              aria-label={tab === "personas" ? "Buscar personas" : "Buscar actas"}
+              placeholder={tab === "personas" ? "Buscar persona o departamento…" : "Buscar acuse o persona…"}
+              aria-label={tab === "personas" ? "Buscar personas" : "Buscar acuses"}
               className="h-9 w-full rounded-lg border border-input bg-background pr-3 pl-8 text-sm"
             />
           </label>

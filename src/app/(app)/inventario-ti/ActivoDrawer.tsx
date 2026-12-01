@@ -194,7 +194,7 @@ export function ActivoDrawer({
                 {activo.actaEntregaId && (
                   <a href={`/acuses/${activo.actaEntregaId}`} className="inline-flex items-center gap-1 text-xs font-medium text-[#036E6C] hover:underline">
                     <FileText className="size-3.5" aria-hidden />
-                    Ver acta de entrega
+                    Ver acuse de entrega
                   </a>
                 )}
               </div>
@@ -210,7 +210,7 @@ export function ActivoDrawer({
                   ? "Firmado digitalmente por el colaborador."
                   : activo.acuse === "pendiente"
                     ? "Esperando la firma del colaborador."
-                    : "Sin acta (asignación importada)."}
+                    : "Sin acuse (asignación importada)."}
               </p>
             </Seccion>
           )}

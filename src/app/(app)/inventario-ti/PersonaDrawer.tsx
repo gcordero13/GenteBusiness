@@ -73,7 +73,7 @@ export function PersonaDrawer({
           {ultimaEntrega && (
             <a href={`/acuses/${ultimaEntrega.id}`} className="inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[0.8rem] font-medium hover:bg-muted">
               <FileText className="size-4" aria-hidden />
-              Acta de entrega
+              Acuse de entrega
             </a>
           )}
         </div>

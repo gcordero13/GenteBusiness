@@ -228,7 +228,7 @@ export function TablaActas({ actas }: { actas: ActaResumen[] }) {
     <Contenedor>
       <thead className="border-b bg-muted/40">
         <tr>
-          <th className={TH}>Acta</th>
+          <th className={TH}>Acuse</th>
           <th className={TH}>Tipo</th>
           <th className={TH}>Persona</th>
           <th className={TH}>Equipos</th>
@@ -257,7 +257,7 @@ export function TablaActas({ actas }: { actas: ActaResumen[] }) {
             <td className={cn(TD, "text-right")}>
               <a href={`/acuses/${a.id}`} className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium hover:bg-muted">
                 <FileText className="size-3.5" aria-hidden />
-                Ver acta
+                Ver acuse
               </a>
             </td>
           </tr>

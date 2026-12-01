@@ -19,7 +19,7 @@ Source: https://claude.ai/artifact/CDZa8CTEEux8iNoNGip9yp (version 1796140746-a0
 - Hidden policy (`POL`, not rendered): solo colaboradores activos con más de 3 meses; máximo un equipo por persona cada 12 meses; si hay varios interesados al cierre, sorteo; hasta 6 cuotas; se venden en el estado en que se encuentran, sin garantía.
 - Sale states: Pendiente de aprobación (amber) → Aprobada · preparando equipo (blue) → Entregada · en descuento (green); Rechazada (grey; reopens the publication and drops that buyer). Only superusuario approves/rejects.
 - Preparation checklist before delivery: Borrado seguro de datos (certificado generado); Retirar del dominio, Intune y antivirus; Quitar cuentas y licencias asignadas; Retirar SIM y accesorios no incluidos; Remover etiqueta de activo GSB. "Entregar y enviar descuento a RRHH" enabled when all are ticked → asset **Vendido**, history "Vendido a {comprador}".
-- Acta de venta "Acta de venta de equipo a colaborador": parties (Colaborador comprador, Puesto, Departamento, Empresa, Vendedor, Forma de pago, Total), table (equipo, identificación, precio, cuota por nómina), conditions verbatim:
+- Acuse de venta "Acuse de venta de equipo a colaborador": parties (Colaborador comprador, Puesto, Departamento, Empresa, Vendedor, Forma de pago, Total), table (equipo, identificación, precio, cuota por nómina), conditions verbatim:
   1. "El equipo se vende en el estado en que se encuentra, sin garantía ni soporte técnico posterior por parte de {empresa}."
   2. "El Departamento de Tecnología certifica el borrado seguro de la información de la empresa antes de la entrega."
   3. "Autorizo el descuento por nómina de RD$ {t} en N cuota(s) de RD$ {t/N}, conforme a la legislación laboral vigente."

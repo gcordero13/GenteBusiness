@@ -133,7 +133,7 @@ export function RetirarDialog({
           </label>
           <label className="flex items-center gap-2 self-end pb-2 text-sm">
             <input type="checkbox" className="size-4 accent-[#04B1AF]" checked={generarActa} onChange={(e) => setGenerarActa(e.target.checked)} />
-            Generar acta de devolución
+            Generar acuse de devolución
           </label>
         </div>
 

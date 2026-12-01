@@ -19,7 +19,7 @@ Vender equipos SOLO a colaboradores activos, pago por descuento de nómina. Sin 
 ## Flujo
 1. Adjudicada → pendiente de aprobación. Solo un superusuario aprueba o rechaza (validado en el backend). Si se rechaza, la publicación se reabre sin ese colaborador.
 2. Aprobada → checklist obligatorio: borrado seguro de datos (adjuntar certificado); retirar del dominio, Intune y antivirus; quitar cuentas y licencias; retirar SIM y accesorios; remover la etiqueta GSB.
-3. Entregar: genera el "Acta de venta de equipo a colaborador" en PDF (mismo diseño del acuse: datos del colaborador, equipo con identificadores, precio, cuotas y monto por cuota, condiciones y firmas de RRHH, Tecnología y colaborador); envía a RRHH la orden de descuento por nómina (monto, cuotas, colaborador); el activo queda Vendido con la venta en su historial.
+3. Entregar: genera el "Acuse de venta de equipo a colaborador" en PDF (mismo diseño del acuse: datos del colaborador, equipo con identificadores, precio, cuotas y monto por cuota, condiciones y firmas de RRHH, Tecnología y colaborador); envía a RRHH la orden de descuento por nómina (monto, cuotas, colaborador); el activo queda Vendido con la venta en su historial.
 
 ## Notificaciones
 - Colaborador: solicitud recibida, adjudicado o no adjudicado, aprobado, listo para retirar.

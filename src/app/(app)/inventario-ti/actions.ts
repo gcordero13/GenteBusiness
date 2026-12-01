@@ -602,7 +602,7 @@ async function crearActa(
   },
 ): Promise<{ id: string; numero: string } | { error: string }> {
   const { data: numero, error: numError } = await admin.rpc("inv_numero_acta", { p_tipo: input.tipo });
-  if (numError || !numero) return { error: "No se pudo numerar el acta." };
+  if (numError || !numero) return { error: "No se pudo numerar el acuse." };
   const ahora = new Date().toISOString();
   const { data: acta, error } = await admin
     .from("inv_actas")
@@ -619,7 +619,7 @@ async function crearActa(
     })
     .select("id, numero")
     .single();
-  if (error || !acta) return { error: error?.message ?? "No se pudo crear el acta." };
+  if (error || !acta) return { error: error?.message ?? "No se pudo crear el acuse." };
   const fotoDe = await fotosDeModelos(admin, input.activos);
   const { error: itemsError } = await admin.from("inv_acta_items").insert(
     input.activos.map((a, i) => ({
