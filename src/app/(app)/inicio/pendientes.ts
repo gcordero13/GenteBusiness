@@ -130,7 +130,8 @@ async function contarInventario(supabase: Supabase): Promise<PendienteInicio[]> 
 async function contarVenta(supabase: Supabase): Promise<PendienteInicio[]> {
   try {
     const { data, error } = await supabase.rpc("venta_resumen_campana");
-    const fila = (data as { por_adjudicar: number; por_aprobar: number }[] | null)?.[0];
+    // por_registrar arrives with migration 20261202140000; before it, 0.
+    const fila = (data as { por_adjudicar: number; por_aprobar: number; por_registrar?: number | null }[] | null)?.[0];
     if (error || !fila) return [];
     return [
       {
@@ -146,6 +147,14 @@ async function contarVenta(supabase: Supabase): Promise<PendienteInicio[]> {
         titulo: fila.por_aprobar === 1 ? "Venta por aprobar" : "Ventas por aprobar",
         n: fila.por_aprobar ?? 0,
         nota: "Venta de activos",
+        alerta: false,
+        href: "/venta-activos?tab=ventas",
+      },
+      {
+        clave: "venta-descuento",
+        titulo: (fila.por_registrar ?? 0) === 1 ? "Descuento por registrar" : "Descuentos por registrar",
+        n: fila.por_registrar ?? 0,
+        nota: "Venta de activos · orden de descuento por nómina",
         alerta: false,
         href: "/venta-activos?tab=ventas",
       },

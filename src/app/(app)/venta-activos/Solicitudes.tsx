@@ -2,16 +2,16 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Copy, Dices, ShieldCheck } from "lucide-react";
+import { Dices } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { mostrarGuardado } from "@/components/Guardado";
 import { cn } from "@/lib/utils";
 import { formatoRD } from "@/lib/inventario/valor";
 import { CUOTAS_MAX_LIMITE, ESTADOS_SOLICITUD, ESTADOS_VENTA } from "@/lib/venta/reglas";
-import type { Interesado, PublicacionAdmin, SorteoRegistro } from "@/lib/venta/tipos";
+import type { Interesado, PublicacionAdmin } from "@/lib/venta/tipos";
 import { Avatar, Insignia, fecha, fechaDia } from "../inventario-ti/piezas";
 import { adjudicar, cambiarCuotasMax, retirarPublicacion, sortear } from "./actions";
-import { BOTON_PRIMARIO, Confirmar, FotoVenta, Vacio, hoyRD, plural } from "./piezas";
+import { BloqueSorteo, BOTON_PRIMARIO, Confirmar, FotoVenta, Vacio, hoyRD, plural } from "./piezas";
 
 const ORDEN: Record<PublicacionAdmin["estado"], number> = { abierta: 0, adjudicada: 1, retirada: 2 };
 
@@ -214,53 +214,5 @@ function TarjetaPublicacion({ p, resaltada }: { p: PublicacionAdmin; resaltada: 
         />
       )}
     </article>
-  );
-}
-
-/** What anyone needs to re-run the raffle and check it was fair. */
-function BloqueSorteo({ sorteo }: { sorteo: SorteoRegistro }) {
-  const [copiado, setCopiado] = useState(false);
-  async function copiar() {
-    try {
-      await navigator.clipboard.writeText(sorteo.semilla);
-      setCopiado(true);
-    } catch {
-      // Clipboard blocked (insecure context / permissions): the seed is still selectable on screen.
-    }
-  }
-  return (
-    <details className="border-t px-4 py-2.5 text-sm">
-      <summary className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[#036E6C] dark:text-[#5fd6c6]">
-        <ShieldCheck className="size-3.5" aria-hidden />
-        Sorteo auditable
-      </summary>
-      <dl className="mt-2 grid grid-cols-[7rem_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
-        <dt className="text-muted-foreground">Fecha</dt>
-        <dd>{fecha(sorteo.realizadoAt)}</dd>
-        <dt className="text-muted-foreground">Realizado por</dt>
-        <dd>{sorteo.realizadoPor ?? "—"}</dd>
-        <dt className="text-muted-foreground">Semilla</dt>
-        <dd className="flex min-w-0 items-center gap-2">
-          <code className="min-w-0 break-all rounded bg-muted px-1.5 py-0.5 font-mono select-all">{sorteo.semilla}</code>
-          <button type="button" onClick={copiar} aria-label="Copiar semilla" className="shrink-0 rounded p-1 hover:bg-muted">
-            <Copy className="size-3.5" aria-hidden />
-          </button>
-          {copiado && <span className="text-muted-foreground">Copiada</span>}
-        </dd>
-        <dt className="text-muted-foreground">Algoritmo</dt>
-        <dd className="break-words">{sorteo.algoritmo}</dd>
-        <dt className="text-muted-foreground">Participantes</dt>
-        <dd>
-          <ol className="list-decimal space-y-0.5 pl-4">
-            {sorteo.participantes.map((x) => (
-              <li key={x.solicitudId} className={cn(x.solicitudId === sorteo.ganadorSolicitudId && "font-semibold text-emerald-700 dark:text-emerald-400")}>
-                {x.nombre} · {fecha(x.solicitadoAt)}
-                {x.solicitudId === sorteo.ganadorSolicitudId && " · ganador"}
-              </li>
-            ))}
-          </ol>
-        </dd>
-      </dl>
-    </details>
   );
 }

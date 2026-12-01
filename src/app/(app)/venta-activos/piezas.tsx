@@ -1,15 +1,27 @@
 "use client";
 
 import { useState } from "react";
+import { Copy, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
+import type { SorteoRegistro } from "@/lib/venta/tipos";
 import { fecha, fechaDia, IconoActivo } from "../inventario-ti/piezas";
 
 // Small shared pieces of the "Venta de activos" screens.
 
 export const BOTON_PRIMARIO = "bg-[#036E6C] text-white hover:bg-[#036E6C]/90";
 export const CAMPO = "h-9 w-full rounded-lg border border-input bg-background px-2.5 text-sm";
+
+/** Keeps the address bar in step so a reload (or a shared link) opens the same thing. */
+export function ponerEnUrl(cambios: Record<string, string | null>) {
+  const url = new URL(window.location.href);
+  for (const [k, v] of Object.entries(cambios)) {
+    if (v) url.searchParams.set(k, v);
+    else url.searchParams.delete(k);
+  }
+  window.history.replaceState(null, "", url);
+}
 
 /** "1 cuota" / "3 cuotas", "1 interesado" / "2 interesados"… */
 export const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`;
@@ -99,4 +111,52 @@ export function Confirmar({
 /** An empty list, said plainly. */
 export function Vacio({ children }: { children: React.ReactNode }) {
   return <p className="rounded-xl border border-dashed bg-card px-4 py-8 text-center text-sm text-muted-foreground">{children}</p>;
+}
+
+/** What anyone needs to re-run the raffle and check it was fair. */
+export function BloqueSorteo({ sorteo }: { sorteo: SorteoRegistro }) {
+  const [copiado, setCopiado] = useState(false);
+  async function copiar() {
+    try {
+      await navigator.clipboard.writeText(sorteo.semilla);
+      setCopiado(true);
+    } catch {
+      // Clipboard blocked (insecure context / permissions): the seed is still selectable on screen.
+    }
+  }
+  return (
+    <details className="border-t px-4 py-2.5 text-sm">
+      <summary className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[#036E6C] dark:text-[#5fd6c6]">
+        <ShieldCheck className="size-3.5" aria-hidden />
+        Sorteo auditable
+      </summary>
+      <dl className="mt-2 grid grid-cols-[7rem_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+        <dt className="text-muted-foreground">Fecha</dt>
+        <dd>{fecha(sorteo.realizadoAt)}</dd>
+        <dt className="text-muted-foreground">Realizado por</dt>
+        <dd>{sorteo.realizadoPor ?? "—"}</dd>
+        <dt className="text-muted-foreground">Semilla</dt>
+        <dd className="flex min-w-0 items-center gap-2">
+          <code className="min-w-0 break-all rounded bg-muted px-1.5 py-0.5 font-mono select-all">{sorteo.semilla}</code>
+          <button type="button" onClick={copiar} aria-label="Copiar semilla" className="shrink-0 rounded p-1 hover:bg-muted">
+            <Copy className="size-3.5" aria-hidden />
+          </button>
+          {copiado && <span className="text-muted-foreground">Copiada</span>}
+        </dd>
+        <dt className="text-muted-foreground">Algoritmo</dt>
+        <dd className="break-words">{sorteo.algoritmo}</dd>
+        <dt className="text-muted-foreground">Participantes</dt>
+        <dd>
+          <ol className="list-decimal space-y-0.5 pl-4">
+            {sorteo.participantes.map((x) => (
+              <li key={x.solicitudId} className={cn(x.solicitudId === sorteo.ganadorSolicitudId && "font-semibold text-emerald-700 dark:text-emerald-400")}>
+                {x.nombre} · {fecha(x.solicitadoAt)}
+                {x.solicitudId === sorteo.ganadorSolicitudId && " · ganador"}
+              </li>
+            ))}
+          </ol>
+        </dd>
+      </dl>
+    </details>
+  );
 }

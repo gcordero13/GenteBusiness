@@ -4,6 +4,7 @@ import type { DatosVenta, Interesado, PublicacionAdmin, PublicacionCatalogo, Ven
 import { mostrarGuardado } from "@/components/Guardado";
 import { VentaWorkspace } from "./VentaWorkspace";
 import { adjudicar, cambiarCuotasMax, publicarActivos, retirarPublicacion, sortear } from "./actions";
+import { cargarVentaDetalle } from "./ventaActions";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }));
 vi.mock("@/components/Guardado", () => ({ mostrarGuardado: vi.fn() }));
@@ -17,6 +18,8 @@ vi.mock("./actions", () => ({
   publicarActivos: vi.fn(async () => ({ publicados: 1 })),
   guardarAjustesVenta: vi.fn(async () => ({})),
 }));
+// The sale panel's server actions (Fase B); its own behavior is covered in VentaPanel.test.tsx.
+vi.mock("./ventaActions", () => ({ cargarVentaDetalle: vi.fn(async () => null) }));
 
 function catalogo(o: Partial<PublicacionCatalogo> = {}): PublicacionCatalogo {
   return {
@@ -290,7 +293,20 @@ describe("VentaWorkspace · administración", () => {
     expect(within(fila).getByText("3 × RD$ 1,000")).toBeInTheDocument();
     expect(within(fila).getByText("Sorteo")).toBeInTheDocument();
     expect(within(fila).getByText("Pendiente de aprobación")).toBeInTheDocument();
-    expect(screen.getByText("La aprobación, preparación y entrega llegan en la siguiente fase.")).toBeInTheDocument();
+  });
+
+  it("opens a sale's panel from its row and keeps it in the URL", async () => {
+    render(<VentaWorkspace datos={datos()} tabInicial="ventas" />);
+    fireEvent.click(screen.getByRole("button", { name: "Abrir VTA-0001" }));
+    await waitFor(() => expect(cargarVentaDetalle).toHaveBeenCalledWith("v1"));
+    expect(new URL(window.location.href).searchParams.get("venta")).toBe("v1");
+    expect(await screen.findByRole("dialog")).toHaveTextContent("No encontramos esta venta");
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("opens the sale from ?venta= on arrival", async () => {
+    render(<VentaWorkspace datos={datos()} tabInicial="ventas" ventaInicial="v1" />);
+    await waitFor(() => expect(cargarVentaDetalle).toHaveBeenCalledWith("v1"));
   });
 
   it("goes from the catalog preview to that publication's requests", () => {

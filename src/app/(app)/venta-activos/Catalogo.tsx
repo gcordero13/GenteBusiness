@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { CalendarClock, Users } from "lucide-react";
+import { CalendarClock, FileText, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { mostrarGuardado } from "@/components/Guardado";
 import { formatoRD } from "@/lib/inventario/valor";
@@ -185,8 +185,18 @@ export function MisCompras({ solicitudes, compras }: { solicitudes: MiSolicitudA
                       {formatoRD(c.precio)} · {plural(c.cuotas, "cuota", "cuotas")} de {formatoRD(montosCuotas(c.precio, c.cuotas)[0])} por nómina ·{" "}
                       {fechaFlexible(c.fecha)}
                     </p>
+                    {/* Approved means TI is preparing it (erasure, accounts…); the buyer only needs to know they'll hear back. */}
+                    {c.estado === "aprobada" && <p className="text-xs text-[#036E6C] dark:text-[#5fd6c6]">Te avisaremos cuando esté listo para retirar</p>}
                   </div>
                   <Insignia tono={estado.tono}>{estado.label}</Insignia>
+                  <a
+                    href={`/venta-activos/acuse/${c.ventaId}`}
+                    aria-label={`Ver acuse de ${c.numero}`}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-[#036E6C] hover:underline dark:text-[#5fd6c6]"
+                  >
+                    <FileText className="size-3.5" aria-hidden />
+                    Ver acuse
+                  </a>
                 </li>
               );
             })}

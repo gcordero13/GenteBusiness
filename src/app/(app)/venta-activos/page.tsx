@@ -9,11 +9,12 @@ const PESTANAS: Pestana[] = ["catalogo", "mis-compras", "solicitudes", "publicar
 // Venta de activos a empleados (Fase A, user 2026-12-01). `?tab=` opens a
 // tab, `?publicacion=` highlights a publication in Solicitudes (links from
 // notifications), `?activo=` highlights an asset in Publicar equipos (the
-// inventory drawer's "Publicar para venta a empleados").
+// inventory drawer's "Publicar para venta a empleados"), `?venta=` opens a
+// sale's panel in Ventas (Fase B).
 export default async function VentaActivosPage({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string; publicacion?: string; activo?: string }>;
+  searchParams: Promise<{ tab?: string; publicacion?: string; activo?: string; venta?: string }>;
 }) {
   const datos = await cargarVenta();
   if (!datos) redirect("/");
@@ -21,8 +22,10 @@ export default async function VentaActivosPage({
   let tab = PESTANAS.includes(params.tab as Pestana) ? (params.tab as Pestana) : null;
   let publicacion = params.publicacion ?? null;
   let activo = params.activo ?? null;
+  const venta = params.venta ?? null;
 
   if (publicacion && !tab) tab = "solicitudes";
+  if (venta && !tab) tab = "ventas";
   // The drawer links any eligible-looking asset; if it's already published
   // (or the link is stale) show its publication instead of an empty highlight.
   if (activo && datos.admin && !datos.admin.elegibles.some((e) => e.activoId === activo)) {
@@ -41,7 +44,7 @@ export default async function VentaActivosPage({
           <h1 className="text-2xl font-bold tracking-tight">Venta de activos a empleados</h1>
           <p className="text-sm text-muted-foreground">Equipos de la empresa que ya cumplieron su ciclo, ofrecidos a colaboradores con descuento por nómina.</p>
         </div>
-        <VentaWorkspace datos={datos} tabInicial={tab} publicacionInicial={publicacion} activoInicial={activo} />
+        <VentaWorkspace datos={datos} tabInicial={tab} publicacionInicial={publicacion} activoInicial={activo} ventaInicial={venta} />
       </div>
     </div>
   );

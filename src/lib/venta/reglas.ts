@@ -88,3 +88,36 @@ export const ESTADOS_SOLICITUD: Record<"activa" | "retirada" | "ganadora" | "no_
 /** The conditions the employee accepts when asking to buy (requirements, verbatim). */
 export const CONDICIONES_SOLICITUD =
   "El equipo se vende en el estado en que se encuentra, sin garantía. Autorizo el descuento por nómina si me lo adjudican.";
+
+// ── Fase B: preparation and the sale's acuse ─────────────────────────────
+
+export type PasoPreparacion = "borrado" | "dominio" | "cuentas" | "sim" | "etiqueta";
+
+/** Mandatory before delivering (requirements, verbatim); the erasure needs its certificate attached. */
+export const PASOS_PREPARACION: { clave: PasoPreparacion; label: string; requiereCertificado: boolean }[] = [
+  { clave: "borrado", label: "Borrado seguro de datos (certificado generado)", requiereCertificado: true },
+  { clave: "dominio", label: "Retirar del dominio, Intune y antivirus", requiereCertificado: false },
+  { clave: "cuentas", label: "Quitar cuentas y licencias asignadas", requiereCertificado: false },
+  { clave: "sim", label: "Retirar SIM y accesorios no incluidos", requiereCertificado: false },
+  { clave: "etiqueta", label: "Remover etiqueta de activo GSB", requiereCertificado: false },
+];
+
+export function preparacionCompleta(checklist: Partial<Record<PasoPreparacion, unknown>>): boolean {
+  return PASOS_PREPARACION.every((p) => !!checklist[p.clave]);
+}
+
+/** Conditions printed on the "Acuse de venta de equipo a colaborador" (from the approved mockup). */
+export function condicionesVenta(input: { empresa: string; precio: number; cuotas: number; formato: (n: number) => string }): string[] {
+  const montos = montosCuotas(input.precio, input.cuotas);
+  const cuota =
+    montos.length > 1 && montos[montos.length - 1] !== montos[0]
+      ? `${input.formato(montos[0])} (la última de ${input.formato(montos[montos.length - 1])})`
+      : input.formato(montos[0]);
+  return [
+    `El equipo se vende en el estado en que se encuentra, sin garantía ni soporte técnico posterior por parte de ${input.empresa}.`,
+    "El Departamento de Tecnología certifica el borrado seguro de la información de la empresa antes de la entrega.",
+    `Autorizo el descuento por nómina de ${input.formato(input.precio)} en ${input.cuotas} ${input.cuotas === 1 ? "cuota" : "cuotas"} de ${cuota}, conforme a la legislación laboral vigente.`,
+    "Si mi relación laboral termina antes de completar el pago, el saldo pendiente se descontará de mis prestaciones en la medida que la ley lo permita.",
+    "La propiedad del equipo se transfiere al aplicarse el primer descuento. Desde ese momento soy responsable de su uso y disposición final.",
+  ];
+}

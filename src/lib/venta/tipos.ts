@@ -159,3 +159,31 @@ export interface DatosVenta {
     ajustes: { porcentajeMinimo: number; diasCierre: number };
   } | null;
 }
+
+// ── Fase B ─────────────────────────────────────────────────────────────
+
+/** Everything about one sale: the panel in Ventas and its acuse. */
+export interface VentaDetalle extends VentaResumen {
+  condicion: import("./reglas").Condicion;
+  nota: string | null;
+  categoria: string | null;
+  identificacion: string | null;
+  fotoUrl: string | null;
+  /** The asset's company: the seller on the acuse. */
+  empresa: string;
+  comprador: string;
+  puesto: string | null;
+  /** Preparation steps done: when and by whom. */
+  checklist: Partial<Record<import("./reglas").PasoPreparacion, { hechoAt: string; por: string }>>;
+  certificado: { nombre: string } | null;
+  aprobadaPor: string | null;
+  motivoRechazo: string | null;
+  tecnicoNombre: string | null;
+  firmaUrl: string | null;
+  rrhhNombre: string | null;
+  rrhhRegistradoAt: string | null;
+  sorteo: SorteoRegistro | null;
+  eventos: { id: string; tipo: string; detalle: string | null; quien: string | null; fecha: string }[];
+  /** What the viewer may do with it. */
+  puede: { aprobar: boolean; preparar: boolean; entregar: boolean; registrarDescuento: boolean };
+}

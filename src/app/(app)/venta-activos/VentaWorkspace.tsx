@@ -8,7 +8,7 @@ import { Catalogo, MisCompras } from "./Catalogo";
 import { Solicitudes } from "./Solicitudes";
 import { Publicar } from "./Publicar";
 import { Ventas } from "./Ventas";
-import { plural } from "./piezas";
+import { plural, ponerEnUrl } from "./piezas";
 
 export type PestanaColaborador = "catalogo" | "mis-compras";
 export type PestanaAdmin = "solicitudes" | "publicar" | "ventas" | "vista";
@@ -16,20 +16,10 @@ export type Pestana = PestanaColaborador | PestanaAdmin;
 
 const PESTANAS_ADMIN: PestanaAdmin[] = ["solicitudes", "publicar", "ventas", "vista"];
 
-/** Keeps the address bar in step so a reload (or a shared link) opens the same thing. */
-function ponerEnUrl(cambios: Record<string, string | null>) {
-  const url = new URL(window.location.href);
-  for (const [k, v] of Object.entries(cambios)) {
-    if (v) url.searchParams.set(k, v);
-    else url.searchParams.delete(k);
-  }
-  window.history.replaceState(null, "", url);
-}
-
 const esAdmin = (t: Pestana): t is PestanaAdmin => (PESTANAS_ADMIN as string[]).includes(t);
 
 /**
- * Venta de activos (Fase A, user 2026-12-01). Everyone sees the catalog and
+ * Venta de activos (Fases A and B, user 2026-12-01). Everyone sees the catalog and
  * their own purchases; TI and approvers also get the administration side,
  * which opens by default since that's what they come here for.
  */
@@ -38,11 +28,14 @@ export function VentaWorkspace({
   tabInicial,
   publicacionInicial = null,
   activoInicial = null,
+  ventaInicial = null,
 }: {
   datos: DatosVenta;
   tabInicial: Pestana | null;
   publicacionInicial?: string | null;
   activoInicial?: string | null;
+  /** `?venta=`: the sale whose panel opens on arrival (links from notifications). */
+  ventaInicial?: string | null;
 }) {
   const { admin } = datos;
   const [tab, setTab] = useState<Pestana>(() => {
@@ -55,8 +48,8 @@ export function VentaWorkspace({
   function cambiarTab(t: Pestana, publicacion: string | null = null) {
     setTab(t);
     setResaltada(publicacion);
-    // The default tab of each side stays out of the URL; ?activo= only made sense on arrival.
-    ponerEnUrl({ tab: t === (admin ? "solicitudes" : "catalogo") ? null : t, publicacion, activo: null });
+    // The default tab of each side stays out of the URL; ?activo= and ?venta= only make sense on their own tab.
+    ponerEnUrl({ tab: t === (admin ? "solicitudes" : "catalogo") ? null : t, publicacion, activo: null, venta: null });
   }
 
   const anio = new Date().getFullYear();
@@ -135,7 +128,7 @@ export function VentaWorkspace({
         {tab === "mis-compras" && <MisCompras solicitudes={datos.misSolicitudes} compras={datos.misCompras} />}
         {admin && tab === "solicitudes" && <Solicitudes publicaciones={admin.publicaciones} resaltada={resaltada} />}
         {admin && tab === "publicar" && <Publicar elegibles={admin.elegibles} ajustes={admin.ajustes} resaltado={activoInicial} />}
-        {admin && tab === "ventas" && <Ventas ventas={admin.ventas} />}
+        {admin && tab === "ventas" && <Ventas ventas={admin.ventas} ventaInicial={ventaInicial} />}
         {admin && tab === "vista" && (
           <Catalogo publicaciones={datos.catalogo} esColaborador={false} modo="admin" onVerSolicitudes={(id) => cambiarTab("solicitudes", id)} />
         )}
