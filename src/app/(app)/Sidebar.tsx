@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ComponentType } from "react";
 import {
   BookUser,
+  Monitor,
   Building2,
   CalendarClock,
   ChevronRight,
@@ -178,6 +179,7 @@ export function Sidebar({
   canViewServiciosGenerales,
   canManageServiciosGenerales,
   canViewAprendizaje,
+  canViewInventarioTi = false,
   onLogout,
   onNavigate,
 }: {
@@ -204,6 +206,7 @@ export function Sidebar({
   canViewServiciosGenerales: boolean;
   canManageServiciosGenerales: boolean;
   canViewAprendizaje: boolean;
+  canViewInventarioTi?: boolean;
   onLogout: () => Promise<void>;
   onNavigate?: () => void;
 }) {
@@ -260,6 +263,7 @@ export function Sidebar({
   // rol (can_view or can_manage), never open to everyone by default.
   const mantenimientosLinks: NavLink[] = [
     ...(canViewMaintenance ? [{ href: "/maintenance", label: "Mantenimiento de TI", icon: Wrench }] : []),
+    ...(canViewInventarioTi ? [{ href: "/inventario-ti", label: "Inventario de TI", icon: Monitor }] : []),
     ...(canViewServiciosGenerales
       ? [{ href: "/servicios-generales", label: "Servicios Generales", icon: HardHat }]
       : []),

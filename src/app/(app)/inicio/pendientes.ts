@@ -13,13 +13,14 @@ type Supabase = Awaited<ReturnType<typeof createClient>>;
  * query just leaves its line out instead of breaking the home page.
  */
 export async function cargarPendientes(supabase: Supabase, userId: string, hoyIso: string): Promise<PendienteInicio[]> {
-  const [tareas, vacaciones, reportes, cursos] = await Promise.all([
+  const [tareas, vacaciones, reportes, cursos, inventario] = await Promise.all([
     contarTareas(supabase, userId, hoyIso),
     contarVacaciones(supabase, userId),
     contarReportes(supabase),
     contarCursos(supabase, userId),
+    contarInventario(supabase),
   ]);
-  return [tareas, vacaciones, reportes, cursos].filter((p): p is PendienteInicio => p !== null && p.n > 0);
+  return [tareas, vacaciones, reportes, cursos, ...inventario].filter((p): p is PendienteInicio => p !== null && p.n > 0);
 }
 
 async function contarTareas(supabase: Supabase, userId: string, hoyIso: string): Promise<PendienteInicio | null> {
@@ -84,4 +85,30 @@ async function contarCursos(supabase: Supabase, userId: string): Promise<Pendien
   if (error) return null;
   const n = count ?? 0;
   return { clave: "cursos", titulo: n === 1 ? "Curso sin terminar" : "Cursos sin terminar", n, nota: "En Aprende", alerta: false, href: "/aprendizaje" };
+}
+
+// Inventario de TI (2026-12-01): inactive people still holding equipment, for
+// whoever can retire it, and my own delivery acts waiting for my signature.
+async function contarInventario(supabase: Supabase): Promise<PendienteInicio[]> {
+  const { data, error } = await supabase.rpc("inventario_resumen_campana");
+  const fila = (data as { personas_por_retirar: number; mis_acuses_pendientes: number }[] | null)?.[0];
+  if (error || !fila) return [];
+  return [
+    {
+      clave: "inventario-retirar",
+      titulo: "Equipos por retirar",
+      n: fila.personas_por_retirar,
+      nota: fila.personas_por_retirar === 1 ? "De 1 usuario inactivo" : `De ${fila.personas_por_retirar} usuarios inactivos`,
+      alerta: true,
+      href: "/inventario-ti?tab=personas",
+    },
+    {
+      clave: "inventario-acuses",
+      titulo: fila.mis_acuses_pendientes === 1 ? "Acuse de equipo por firmar" : "Acuses de equipo por firmar",
+      n: fila.mis_acuses_pendientes,
+      nota: "Inventario de TI",
+      alerta: false,
+      href: "/mis-equipos",
+    },
+  ];
 }

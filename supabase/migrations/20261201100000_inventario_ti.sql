@@ -36,7 +36,12 @@ $$;
 -- 2. When a contact was deactivated ("inactivo hace N días") -------------------
 alter table public.contacts add column deactivated_at timestamptz;
 
+-- Best guess for people deactivated before this column existed. The
+-- permission trigger on contacts rejects updates without a logged-in app
+-- user (as in the SQL editor), so it's paused just for this backfill.
+alter table public.contacts disable trigger contacts_update_permission_check;
 update public.contacts set deactivated_at = updated_at where status = 'deactivated';
+alter table public.contacts enable trigger contacts_update_permission_check;
 
 create or replace function public.contacts_set_deactivated_at()
 returns trigger
@@ -249,3 +254,27 @@ create policy "inv_eventos_select" on public.inv_eventos for select using (publi
 insert into storage.buckets (id, name, public)
 values ('inventario-firmas', 'inventario-firmas', false)
 on conflict (id) do nothing;
+
+-- 8. The bell on the home page: inactive people still holding equipment
+-- (for whoever can retire it) and my own acts waiting for my signature.
+create or replace function public.inventario_resumen_campana()
+returns table (personas_por_retirar integer, mis_acuses_pendientes integer)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select
+    case when coalesce((select can_edit from public.get_my_module_permissions('inventario_ti')), false) then
+      (select count(distinct a.contacto_id)::integer
+       from inv_activos a join contacts c on c.id = a.contacto_id
+       where c.status = 'deactivated')
+    else 0 end,
+    (select count(*)::integer
+     from inv_actas ac join contacts c on c.id = ac.contacto_id
+     where ac.estado = 'pendiente' and ac.tipo = 'entrega'
+       and lower(c.email) = lower((select email from app_users where id = auth.uid())));
+$$;
+
+revoke execute on function public.inventario_resumen_campana() from public, anon;
+grant execute on function public.inventario_resumen_campana() to authenticated;

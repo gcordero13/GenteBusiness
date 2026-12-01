@@ -373,7 +373,7 @@ async function registrar(admin: Admin, appUserId: string | null, eventos: { acti
 
 function revalidar() {
   revalidatePath("/inventario-ti");
-  revalidatePath("/my-profile");
+  revalidatePath("/mis-equipos");
 }
 
 // ── Create / edit / delete ──────────────────────────────────────────────
