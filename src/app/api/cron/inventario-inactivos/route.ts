@@ -16,6 +16,12 @@ export async function GET(request: Request) {
   }
 
   const admin = createAdminClient();
+  // "Alertar retiro de equipos (diario)" in the Tareas tab's automations. Any
+  // read error (e.g. migration 20261202190000 not run yet) keeps the alert
+  // on, which is how it behaved before the switch existed.
+  const { data: auto, error: errorAuto } = await admin.from("inv_automatizaciones").select("alerta_diaria_retiro").maybeSingle();
+  if (!errorAuto && auto?.alerta_diaria_retiro === false) return NextResponse.json({ enviados: 0, desactivada: true });
+
   const { data: filas } = await admin
     .from("inv_activos")
     .select("id, etiqueta, nombre, contacto_id, estado, inv_categorias(nombre)")

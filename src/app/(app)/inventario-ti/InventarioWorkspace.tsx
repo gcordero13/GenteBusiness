@@ -20,8 +20,12 @@ import { LineasTab } from "./lineas/LineasTab";
 import { LicenciasTab } from "./licencias/LicenciasTab";
 import { ServiciosTab } from "./servicios/ServiciosTab";
 import { PresupuestoTab } from "./presupuesto/PresupuestoTab";
+import { TareasTab } from "./tareas/TareasTab";
+import { StockTab } from "./stock/StockTab";
+import { PanelAlertas } from "./alertas/PanelAlertas";
+import { BotonEscanear } from "./alertas/BotonEscanear";
 
-export type Pestana = "activos" | "personas" | "acuses" | "lineas" | "licencias" | "servicios" | "presupuesto";
+export type Pestana = "activos" | "personas" | "acuses" | "lineas" | "licencias" | "servicios" | "presupuesto" | "tareas" | "accesorios" | "consumibles";
 
 /** Keeps the address bar in step so a reload (or a shared link) opens the same thing. */
 function ponerEnUrl(cambios: Record<string, string | null>) {
@@ -118,6 +122,8 @@ export function InventarioWorkspace({
           <p className="text-sm text-muted-foreground">Equipos de tecnología, a quién están asignados y sus acuses de recibo.</p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <PanelAlertas permisos={permisos} onCambiarTab={(t) => cambiarTab(t)} />
+          <BotonEscanear activos={activos} onAbrir={(id) => abrirActivo(id)} />
           <a href="/inventario-ti/incidentes" className="inline-flex h-8 items-center gap-1.5 rounded-lg border bg-background px-3 text-sm font-medium hover:bg-muted">
             <ReceiptText className="size-4" aria-hidden />
             Incidentes
@@ -184,6 +190,9 @@ export function InventarioWorkspace({
             { key: "licencias", label: "Licencias", n: null },
             { key: "servicios", label: "Servicios", n: null },
             { key: "presupuesto", label: "Presupuesto", n: null },
+            { key: "tareas", label: "Tareas", n: null },
+            { key: "accesorios", label: "Accesorios", n: null },
+            { key: "consumibles", label: "Consumibles", n: null },
           ] as const
         ).map((p) => (
           <button
@@ -211,6 +220,12 @@ export function InventarioWorkspace({
         <ServiciosTab permisos={permisos} contactos={contactos} activos={activos} empresas={empresas} />
       ) : tab === "presupuesto" ? (
         <PresupuestoTab permisos={permisos} contactos={contactos} activos={activos} empresas={empresas} />
+      ) : tab === "tareas" ? (
+        <TareasTab permisos={permisos} contactos={contactos} activos={activos} empresas={empresas} />
+      ) : tab === "accesorios" ? (
+        <StockTab tipo="accesorio" permisos={permisos} contactos={contactos} activos={activos} empresas={empresas} />
+      ) : tab === "consumibles" ? (
+        <StockTab tipo="consumible" permisos={permisos} contactos={contactos} activos={activos} empresas={empresas} />
       ) : tab === "activos" ? (
         <>
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-5">

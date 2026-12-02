@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { cargarInventario } from "./actions";
 import { InventarioWorkspace, type Pestana } from "./InventarioWorkspace";
 
-const PESTANAS: Pestana[] = ["activos", "personas", "acuses", "lineas", "licencias", "servicios", "presupuesto"];
+const PESTANAS: Pestana[] = ["activos", "personas", "acuses", "lineas", "licencias", "servicios", "presupuesto", "tareas", "accesorios", "consumibles"];
 
 // Inventario de TI (Fase 1, user 2026-12-01). `?activo=` opens an asset's
 // panel (the QR on its label points here, with the tag), `?persona=` a

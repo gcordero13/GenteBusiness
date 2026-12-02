@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertTriangle, FileText, LogIn, LogOut, Pencil, Printer, Tag } from "lucide-react";
+import { AlertTriangle, FileText, LogIn, LogOut, Pencil, Printer, Tag, Wrench } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
@@ -157,6 +157,16 @@ export function ActivoDrawer({
             >
               <Printer className="size-4" aria-hidden />
               Imprimir etiqueta
+            </a>
+            {/* IT maintenance records are per person (the form asks for the
+                equipment), so the link preselects whoever holds it. The
+                maintenance page enforces its own access. */}
+            <a
+              href={activo.contactoId ? `/maintenance?contacto=${activo.contactoId}` : "/maintenance"}
+              className="inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[0.8rem] font-medium hover:bg-muted"
+            >
+              <Wrench className="size-4" aria-hidden />
+              Mantenimiento
             </a>
             {permisos.editar && REPORTABLES.has(activo.estado) && (
               <Button

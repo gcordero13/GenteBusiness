@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,8 @@ import { garantia } from "@/lib/inventario/valor";
 import { esTelefonoIp, sinAcentos } from "@/lib/inventario/lista";
 import type { Activo, Contacto, Ubicacion } from "@/lib/inventario/tipos";
 import { entregarEquipos } from "./actions";
+import { asignarLinea, cargarLineas, instalarLinea, type DestinoLinea } from "./lineas/actions";
+import { esEquipoMovil, nombrePlan, type Linea } from "./lineas/modelo";
 import { Avatar, IconoActivo } from "./piezas";
 
 function Paso({ n, titulo, children }: { n: number; titulo: string; children: React.ReactNode }) {
@@ -74,6 +76,10 @@ export function EntregarDialog({
   const [firma, setFirma] = useState<"pantalla" | "correo">("pantalla");
   const [error, setError] = useState<string | null>(null);
   const [pendiente, iniciar] = useTransition();
+  // SIM per phone / tablet / GPS being delivered (asset id -> line id).
+  const [sims, setSims] = useState<Record<string, string>>({});
+  const [lineas, setLineas] = useState<Linea[] | null>(null);
+  const lineasPedidas = useRef(false);
 
   const persona = contactoId ? (contactos.find((c) => c.id === contactoId) ?? null) : null;
   const equiposDe = (id: string) => activos.filter((a) => a.contactoId === id);
@@ -113,6 +119,52 @@ export function EntregarDialog({
   }
 
   const ipAPersona = modo === "persona" && seleccion.some(esTelefonoIp);
+
+  // SIM al entregar (user, 2026-12-01): a phone usually leaves with its line,
+  // so TI picks it here instead of going to Líneas afterwards. Same seat text
+  // as the server gives the asset, so the line and the phone read alike.
+  const moviles = seleccion.filter(esEquipoMovil);
+  const puestoDestino = extension.trim() ? `Puesto · Ext. ${extension.trim()}` : (ubicaciones.find((u) => u.id === ubicacionId)?.nombre ?? "");
+  const pideSim = moviles.length > 0 && (modo === "persona" ? !!persona : !!ubicacionId);
+  useEffect(() => {
+    // Loaded once and only when needed: most deliveries are laptops.
+    if (!pideSim || lineasPedidas.current) return;
+    lineasPedidas.current = true;
+    cargarLineas()
+      .then((d) => setLineas(d?.lineas ?? []))
+      .catch(() => setLineas([]));
+  }, [pideSim]);
+
+  /** Free lines, plus the ones this person / seat already holds without a device; never one picked for another asset. */
+  function lineasPara(activoId: string): Linea[] {
+    const tomadas = new Set(moviles.filter((m) => m.id !== activoId && sims[m.id]).map((m) => sims[m.id]));
+    return (lineas ?? []).filter(
+      (l) =>
+        !tomadas.has(l.id) &&
+        (l.estado === "disponible" ||
+          (l.estado !== "cancelada" && !l.activo && (modo === "persona" ? !!persona && l.contactoId === persona.id : !!puestoDestino && l.puesto === puestoDestino))),
+    );
+  }
+
+  /** After the delivery: assign + install each chosen line. Errors are collected, never undo the delivery. */
+  async function instalarSims(): Promise<string[]> {
+    const destino: DestinoLinea = modo === "persona" ? { tipo: "persona", contactoId: persona!.id } : { tipo: "puesto", puesto: puestoDestino };
+    const errores: string[] = [];
+    for (const a of moviles) {
+      const lineaId = sims[a.id];
+      if (!lineaId) continue;
+      const numero = lineas?.find((l) => l.id === lineaId)?.numero ?? "";
+      try {
+        const asignada = await asignarLinea(lineaId, destino);
+        // Not installed if it couldn't be assigned: the phone and its line would point to different holders.
+        const r = asignada.error ? asignada : await instalarLinea(lineaId, a.id);
+        if (r.error) errores.push(`Línea ${numero} (${a.etiqueta}): ${r.error}`);
+      } catch {
+        errores.push(`Línea ${numero} (${a.etiqueta}): no se pudo instalar.`);
+      }
+    }
+    return errores;
+  }
   const listo = seleccion.length > 0 && (modo === "persona" ? !!persona : !!ubicacionId) && (!prestamo || !!prestamoHasta);
 
   function alternar(id: string) {
@@ -130,16 +182,21 @@ export function EntregarDialog({
         firma,
       });
       if (r.error) return setError(r.error);
+      const erroresSim = await instalarSims();
+      const avisoSim = erroresSim.length ? `Los equipos se entregaron, pero no se pudo instalar la SIM:\n${erroresSim.join("\n")}` : null;
       router.refresh();
       onCerrar();
       if (modo === "puesto") {
         mostrarGuardado("Equipos asignados al puesto");
+        if (avisoSim) window.alert(avisoSim);
       } else if (firma === "pantalla" && r.actaId) {
         mostrarGuardado("Equipos asignados · falta la firma");
+        if (avisoSim) window.alert(avisoSim);
         router.push(`/acuses/${r.actaId}`);
       } else {
         mostrarGuardado(r.aviso ? "Equipos asignados" : `Asignado · acuse enviado por correo a ${persona!.nombre}`);
-        if (r.aviso) window.alert(r.aviso);
+        const avisos = [r.aviso, avisoSim].filter(Boolean);
+        if (avisos.length) window.alert(avisos.join("\n\n"));
       }
     });
   }
@@ -286,6 +343,35 @@ export function EntregarDialog({
               {t}
             </p>
           ))}
+          {pideSim && (
+            <div className="space-y-2 rounded-xl border bg-muted/30 p-3">
+              <p className="text-xs font-medium text-muted-foreground">SIM a instalar</p>
+              {moviles.map((a) => (
+                <label key={a.id} className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="min-w-40 flex-1 truncate">
+                    {a.nombre} <span className="text-xs text-muted-foreground">{a.etiqueta}</span>
+                  </span>
+                  <select
+                    aria-label={`SIM a instalar en ${a.etiqueta}`}
+                    className={`${CAMPO} sm:w-72`}
+                    value={sims[a.id] ?? ""}
+                    disabled={lineas === null}
+                    onChange={(e) => setSims((v) => ({ ...v, [a.id]: e.target.value }))}
+                  >
+                    <option value="">{lineas === null ? "Cargando líneas…" : "— Sin SIM"}</option>
+                    {lineasPara(a.id).map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {`${l.numero} · ${l.plan ? nombrePlan(l.plan) : l.operador}${l.estado !== "disponible" && (l.persona || l.puesto) ? ` · de ${l.persona ?? l.puesto}` : ""}${l.activo ? ` · en ${l.activo.etiqueta}` : ""}`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+              {lineas !== null && moviles.every((a) => lineasPara(a.id).length === 0) && (
+                <p className="text-xs text-muted-foreground">No hay líneas disponibles. Puedes agregarlas en la pestaña Líneas.</p>
+              )}
+            </div>
+          )}
         </Paso>
 
         <Paso n={3} titulo="Detalles">

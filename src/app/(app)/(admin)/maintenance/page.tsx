@@ -33,9 +33,9 @@ function parseType(value: string | undefined): "preventivo" | "correctivo" {
 export default async function MaintenancePage({
   searchParams,
 }: {
-  searchParams: Promise<{ type?: string; year?: string }>;
+  searchParams: Promise<{ type?: string; year?: string; contacto?: string }>;
 }) {
-  const { type: typeParam, year: yearParam } = await searchParams;
+  const { type: typeParam, year: yearParam, contacto: contactoParam } = await searchParams;
   const type = parseType(typeParam);
   const currentYear = new Date().getFullYear();
   const year = yearParam && /^\d{4}$/.test(yearParam) ? Number(yearParam) : currentYear;
@@ -107,7 +107,9 @@ export default async function MaintenancePage({
             <Download className="size-4" />
             Reporte detallado
           </a>
-          {flags.can_add && <NewMaintenanceDialog contacts={contactOptions} type={type} />}
+          {flags.can_add && (
+            <NewMaintenanceDialog contacts={contactOptions} type={type} initialContactId={contactoParam ?? null} />
+          )}
         </div>
       </div>
 

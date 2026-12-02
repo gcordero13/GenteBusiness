@@ -17,6 +17,8 @@ vi.mock("./actions", () => ({
   guardarActivo: vi.fn(async () => ({})),
   borrarActivo: vi.fn(async () => ({})),
 }));
+// The header's alerts panel loads on mount; these tests are about the rest.
+vi.mock("./alertas/actions", () => ({ cargarAlertas: vi.fn(async () => []) }));
 
 function contacto(o: Partial<Contacto>): Contacto {
   return {

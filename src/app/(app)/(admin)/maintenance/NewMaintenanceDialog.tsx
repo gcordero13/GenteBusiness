@@ -23,13 +23,19 @@ interface ContactOption {
 export function NewMaintenanceDialog({
   contacts,
   type,
+  initialContactId = null,
 }: {
   contacts: ContactOption[];
   type: "preventivo" | "correctivo";
+  /** `?contacto=` from the IT inventory's "Mantenimiento" link: opens the dialog filtered to that person. */
+  initialContactId?: string | null;
 }) {
   const router = useRouter();
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
+  // Only a prefill: the technician still clicks the person to create the
+  // record, so a stale or shared link never creates anything by itself.
+  const initialContact = initialContactId ? contacts.find((c) => c.id === initialContactId) : undefined;
+  const [open, setOpen] = useState(!!initialContact);
+  const [query, setQuery] = useState(initialContact?.name ?? "");
   const [error, setError] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [, startTransition] = useTransition();

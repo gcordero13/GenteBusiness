@@ -8,6 +8,7 @@ import { esTelefonoIp } from "@/lib/inventario/lista";
 import type { Activo, ActaResumen, Contacto, PermisosInventario } from "@/lib/inventario/tipos";
 import { Avatar, diasDesde, fecha, IconoActivo, Insignia, InsigniaAcuse, Panel } from "./piezas";
 import { LicenciasPersona } from "./licencias/LicenciasPersona";
+import { AccesoriosPersona } from "./stock/AccesoriosPersona";
 
 export function PersonaDrawer({
   contacto: c,
@@ -106,6 +107,8 @@ export function PersonaDrawer({
             </ul>
           )}
         </section>
+
+        <AccesoriosPersona contactoId={c.id} />
 
         <LicenciasPersona contactoId={c.id} />
 
