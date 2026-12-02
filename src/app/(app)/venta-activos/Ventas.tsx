@@ -7,7 +7,7 @@ import { formatoRD } from "@/lib/inventario/valor";
 import { ESTADOS_VENTA, montosCuotas } from "@/lib/venta/reglas";
 import type { VentaResumen } from "@/lib/venta/tipos";
 import { Avatar, Insignia, fecha } from "../inventario-ti/piezas";
-import { PasosVenta, Vacio, ponerEnUrl } from "./piezas";
+import { ChipArticulo, FotoVenta, PasosVenta, Vacio, ponerEnUrl } from "./piezas";
 import { VentaPanel } from "./VentaPanel";
 
 /** "3 × RD$ 1,017", or "2 × RD$ 1,000 + RD$ 1,001" when the last one absorbs the rounding. */
@@ -51,7 +51,7 @@ export function Ventas({ ventas, ventaInicial = null }: { ventas: VentaResumen[]
           <thead className="bg-muted/40 text-left text-xs text-muted-foreground max-md:sr-only">
             <tr>
               <th scope="col" className="px-4 py-2.5 font-medium">Venta</th>
-              <th scope="col" className="px-4 py-2.5 font-medium">Equipo</th>
+              <th scope="col" className="px-4 py-2.5 font-medium">Equipo o artículo</th>
               <th scope="col" className="px-4 py-2.5 font-medium">Colaborador</th>
               <th scope="col" className="px-4 py-2.5 font-medium">Cuotas</th>
               <th scope="col" className="px-4 py-2.5 font-medium">Fecha</th>
@@ -88,10 +88,27 @@ export function Ventas({ ventas, ventaInicial = null }: { ventas: VentaResumen[]
                     </button>
                   </td>
                   <td className={cn(celda, "max-md:col-span-2 max-md:row-start-2")}>
-                    <span className="block font-medium">{v.nombre}</span>
-                    <span className="block text-xs text-muted-foreground">
-                      <span className="font-mono">{v.etiqueta}</span>
-                      {v.modelo && ` · ${v.modelo}`}
+                    <span className="flex items-center gap-2.5">
+                      <FotoVenta
+                        url={v.fotos[0] ?? null}
+                        icono="otro"
+                        nombre={v.modelo ?? v.nombre}
+                        tamano="sm"
+                        ajuste={v.origen === "articulo" ? "cover" : "contain"}
+                        className="size-10 shrink-0 rounded-lg border"
+                      />
+                      <span className="min-w-0">
+                        <span className="block font-medium">{v.nombre}</span>
+                        {/* A free article has no asset tag: the chip says what it is instead. */}
+                        {v.origen === "articulo" ? (
+                          <ChipArticulo origen={v.origen} />
+                        ) : (
+                          <span className="block text-xs text-muted-foreground">
+                            <span className="font-mono">{v.etiqueta}</span>
+                            {v.modelo && ` · ${v.modelo}`}
+                          </span>
+                        )}
+                      </span>
                     </span>
                   </td>
                   <td className={cn(celda, "max-md:col-span-2")}>

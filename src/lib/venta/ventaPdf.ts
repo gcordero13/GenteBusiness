@@ -330,8 +330,10 @@ export async function generarAcuseVentaPdf(v: VentaDetalle, opts: AcuseVentaPdfO
     y -= 22;
   };
 
-  // ── Equipment sold ────────────────────────────────────────────────────────
-  seccion("Equipo vendido");
+  // ── Equipment (or free article, Fase C) sold ──────────────────────────────
+  // An article has no asset tag, model or serial: its title and category describe it.
+  const articulo = v.origen === "articulo";
+  seccion(articulo ? "Artículo vendido" : "Equipo vendido");
 
   const colX: number[] = [];
   for (let i = 0; i < COLS.length; i++) colX.push(i === 0 ? M : colX[i - 1] + COLS[i - 1]);
@@ -348,10 +350,11 @@ export async function generarAcuseVentaPdf(v: VentaDetalle, opts: AcuseVentaPdfO
     [
       ...lineas(s(v.nombre) || "—", bold, 9, INK, 2),
       ...(s(v.modelo) ? lineas(s(v.modelo), helv, 8, GREY, 2) : []),
+      ...(articulo && s(v.categoria) ? lineas(s(v.categoria), helv, 8, GREY, 2) : []),
       ...(s(v.etiqueta) ? lineas(s(v.etiqueta), bold, 8, TEAL, 2) : []),
       ...lineas(s(`Condición: ${CONDICIONES[v.condicion]?.label ?? v.condicion}`), helv, 7.5, GREY, 2),
     ],
-    identificacion ? lineas(identificacion, helv, 8.5, INK, 3) : lineas("Serial no registrado", helv, 8.5, GREY, 3),
+    identificacion ? lineas(identificacion, helv, 8.5, INK, 3) : lineas(articulo ? "—" : "Serial no registrado", helv, 8.5, GREY, 3),
     // The price is right-aligned below, so it's kept apart.
     [],
   ];
@@ -365,7 +368,7 @@ export async function generarAcuseVentaPdf(v: VentaDetalle, opts: AcuseVentaPdfO
   // The header, the line and its installment always stay together.
   asegurar(HEADER_ROW_H + altoFila + cuotaAlto);
   page.drawRectangle({ x: M, y: y - HEADER_ROW_H, width: CONTENT_W, height: HEADER_ROW_H, color: NAVY });
-  ["#", "", "Equipo", "Identificación"].forEach((t, i) => texto(t, colX[i] + CELL_PAD_X, y - 13.5, bold, 8.5, WHITE));
+  ["#", "", articulo ? "Artículo" : "Equipo", "Identificación"].forEach((t, i) => texto(t, colX[i] + CELL_PAD_X, y - 13.5, bold, 8.5, WHITE));
   texto("Precio", finTabla - CELL_PAD_X - bold.widthOfTextAtSize("Precio", 8.5), y - 13.5, bold, 8.5, WHITE);
   y -= HEADER_ROW_H;
 
@@ -406,7 +409,7 @@ export async function generarAcuseVentaPdf(v: VentaDetalle, opts: AcuseVentaPdfO
 
   // ── Conditions ────────────────────────────────────────────────────────────
   seccion("Condiciones de la venta");
-  const puntos = condicionesVenta({ empresa: v.empresa, precio: v.precio, cuotas: v.cuotas, formato: formatoRD });
+  const puntos = condicionesVenta({ empresa: v.empresa, precio: v.precio, cuotas: v.cuotas, formato: formatoRD, origen: v.origen });
   const sangria = 16;
   const listaSize = 9;
   const listaLinea = listaSize * 1.4;

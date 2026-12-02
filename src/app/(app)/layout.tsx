@@ -72,7 +72,9 @@ export default async function AppLayout({
       canViewVentaActivos={Boolean(
         permissions.get("venta_activos")?.can_view ||
           permissions.get("venta_activos")?.can_edit ||
-          permissions.get("venta_activos")?.can_authorize,
+          permissions.get("venta_activos")?.can_authorize ||
+          // Publishers of free articles (Fase C) may have only "Agregar".
+          permissions.get("venta_activos")?.can_add,
       )}
       onLogout={logout}
     >

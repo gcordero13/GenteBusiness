@@ -8,11 +8,11 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { mostrarGuardado } from "@/components/Guardado";
 import { cn } from "@/lib/utils";
 import { formatoRD } from "@/lib/inventario/valor";
-import { CONDICIONES, CONDICIONES_SOLICITUD, montosCuotas } from "@/lib/venta/reglas";
+import { CONDICIONES, condicionesSolicitud, montosCuotas } from "@/lib/venta/reglas";
 import type { PublicacionCatalogo } from "@/lib/venta/tipos";
 import { Insignia, fechaDia } from "../inventario-ti/piezas";
 import { solicitarCompra } from "./actions";
-import { BOTON_PRIMARIO, FOCO, FotoVenta, plural } from "./piezas";
+import { BOTON_PRIMARIO, FOCO, FotoVenta, ajusteFotos, plural } from "./piezas";
 
 // "Me interesa" (user's mockup, 2026-12-01): the employee picks how many
 // payroll installments — only up to what THIS item allows — sees the amount
@@ -53,10 +53,10 @@ export function SolicitarDialog({ publicacion, onCerrar }: { publicacion: Public
 
         {/* What they're asking for, at a glance: the same photo and badge as the catalog card. */}
         <div className="flex gap-3 rounded-2xl border bg-card p-2.5">
-          <FotoVenta url={p.fotoUrl} icono={p.icono} nombre={p.modelo ?? p.nombre} className="size-20 shrink-0 rounded-xl" />
+          <FotoVenta url={p.fotoUrl} icono={p.icono} nombre={p.modelo ?? p.nombre} ajuste={ajusteFotos(p)} className="size-20 shrink-0 rounded-xl" />
           <div className="min-w-0 flex-1 space-y-1 py-0.5">
             <p className="leading-tight font-semibold">{p.modelo ?? p.nombre}</p>
-            <p className="text-xs text-muted-foreground">{[p.categoria, p.anioCompra ? `comprado en ${p.anioCompra}` : null].filter(Boolean).join(" · ") || p.nombre}</p>
+            <p className="text-xs text-muted-foreground">{[p.categoria, p.anioCompra ? (p.origen === "articulo" ? `año ${p.anioCompra}` : `comprado en ${p.anioCompra}`) : null].filter(Boolean).join(" · ") || p.nombre}</p>
             <div className="flex flex-wrap items-center gap-2">
               <Insignia tono={condicion.tono}>{condicion.label}</Insignia>
               <span className="text-sm font-bold tabular-nums">{formatoRD(p.precio)}</span>
@@ -123,7 +123,7 @@ export function SolicitarDialog({ publicacion, onCerrar }: { publicacion: Public
         >
           <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-[#04B1AF]" checked={acepto} onChange={(e) => setAcepto(e.target.checked)} />
           <span>
-            <span className="font-medium">Acepto las condiciones.</span> <span className="text-muted-foreground">{CONDICIONES_SOLICITUD}</span>
+            <span className="font-medium">Acepto las condiciones.</span> <span className="text-muted-foreground">{condicionesSolicitud(p.origen)}</span>
           </span>
         </label>
 

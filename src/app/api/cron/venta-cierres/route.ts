@@ -17,7 +17,7 @@ export async function GET(request: Request) {
   const hoy = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Santo_Domingo" }).format(new Date());
   const { data: filas, error } = await admin
     .from("venta_publicaciones")
-    .select("id, numero, cierra_el, inv_activos!activo_id(etiqueta, nombre, modelo)")
+    .select("id, numero, origen, titulo, cierra_el, inv_activos!activo_id(etiqueta, nombre, modelo)")
     .eq("estado", "abierta")
     .lte("cierra_el", hoy)
     .is("cierre_avisado_at", null)
@@ -26,6 +26,8 @@ export async function GET(request: Request) {
   const pubs = (filas ?? []) as unknown as {
     id: string;
     numero: string;
+    origen: string;
+    titulo: string | null;
     cierra_el: string;
     inv_activos: { etiqueta: string; nombre: string; modelo: string | null } | null;
   }[];
@@ -54,7 +56,15 @@ export async function GET(request: Request) {
 
   const lineas = pubs.map((p) => {
     const a = p.inv_activos;
-    const equipo = a ? (a.modelo && !a.nombre.toLowerCase().includes(a.modelo.toLowerCase()) ? `${a.nombre} ${a.modelo}` : a.nombre) : "Equipo";
+    // A free article (Fase C) has no asset: its title names it.
+    const equipo =
+      p.origen === "articulo"
+        ? p.titulo?.trim() || "Artículo"
+        : a
+          ? a.modelo && !a.nombre.toLowerCase().includes(a.modelo.toLowerCase())
+            ? `${a.nombre} ${a.modelo}`
+            : a.nombre
+          : "Equipo";
     const n = interesados.get(p.id) ?? 0;
     return `${p.numero} · ${equipo}${a ? ` (${a.etiqueta})` : ""} · cerró el ${p.cierra_el} · ${n} ${n === 1 ? "interesado" : "interesados"}`;
   });

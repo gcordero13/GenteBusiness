@@ -20,8 +20,9 @@ const PESTANAS_ADMIN: PestanaAdmin[] = ["solicitudes", "publicar", "ventas", "vi
 const esAdmin = (t: Pestana): t is PestanaAdmin => (PESTANAS_ADMIN as string[]).includes(t);
 
 /**
- * Venta de activos (Fases A and B, user 2026-12-01). Everyone sees the catalog and
- * their own purchases; TI and approvers also get the administration side,
+ * Venta de activos (Fases A–C, user 2026-12-01). Everyone sees the catalog and
+ * their own purchases; TI, approvers and publishers of free articles also get
+ * the administration side (a publisher's limited to what they published),
  * which opens by default since that's what they come here for.
  */
 export function VentaWorkspace({
@@ -57,11 +58,12 @@ export function VentaWorkspace({
   const abiertas = admin?.publicaciones.filter((p) => p.estado === "abierta") ?? [];
   const solicitudesActivas = abiertas.reduce((s, p) => s + p.solicitudes.filter((x) => x.estado === "activa").length, 0);
 
-  const pestanas: { key: Pestana; label: string; n: number; icono: LucideIcon }[] =
+  const pestanas: { key: Pestana; label: string; n?: number; icono: LucideIcon }[] =
     vista === "admin" && admin
       ? [
           { key: "solicitudes", label: "Solicitudes", n: solicitudesActivas, icono: Inbox },
-          { key: "publicar", label: "Publicar equipos", n: admin.elegibles.length, icono: PackagePlus },
+          // The count is the inventory waiting to be published, which only TI sees.
+          { key: "publicar", label: "Publicar", n: datos.permisos.gestionar ? admin.elegibles.length : undefined, icono: PackagePlus },
           { key: "ventas", label: "Ventas", n: admin.ventas.length, icono: HandCoins },
           { key: "vista", label: "Vista del catálogo", n: datos.catalogo.length, icono: Eye },
         ]
@@ -76,7 +78,7 @@ export function VentaWorkspace({
         <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
           <Kpi icono={Tag} acento="teal" titulo="Publicados ahora" valor={String(admin.kpis.publicados)} nota={`${plural(admin.kpis.solicitudes, "solicitud recibida", "solicitudes recibidas")}`} />
           <Kpi icono={Hourglass} acento="amber" titulo="Por aprobar" valor={String(admin.kpis.porAprobar)} nota="ventas adjudicadas" />
-          <Kpi icono={PackageCheck} acento="emerald" titulo={`Vendidos en ${anio}`} valor={String(admin.kpis.vendidosAnio)} nota="equipos entregados" />
+          <Kpi icono={PackageCheck} acento="emerald" titulo={`Vendidos en ${anio}`} valor={String(admin.kpis.vendidosAnio)} nota="entregados" />
           <Kpi icono={Wallet} acento="navy" titulo={`Recuperado en ${anio}`} valor={formatoRD(admin.kpis.recuperadoAnio)} nota="por descuento de nómina" />
         </div>
       )}
@@ -102,14 +104,16 @@ export function VentaWorkspace({
               >
                 <p.icono className="size-4" aria-hidden />
                 {p.label}
-                <span
-                  className={cn(
-                    "min-w-5 rounded-full px-1.5 text-center text-[11px] leading-5 font-semibold tabular-nums",
-                    activa ? "bg-white/20 text-white" : "bg-muted text-muted-foreground",
-                  )}
-                >
-                  {p.n}
-                </span>
+                {p.n !== undefined && (
+                  <span
+                    className={cn(
+                      "min-w-5 rounded-full px-1.5 text-center text-[11px] leading-5 font-semibold tabular-nums",
+                      activa ? "bg-white/20 text-white" : "bg-muted text-muted-foreground",
+                    )}
+                  >
+                    {p.n}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -146,8 +150,17 @@ export function VentaWorkspace({
       <div role="tabpanel" aria-labelledby={`tab-${tab}`}>
         {tab === "catalogo" && <Catalogo publicaciones={datos.catalogo} esColaborador={datos.esColaborador} />}
         {tab === "mis-compras" && <MisCompras solicitudes={datos.misSolicitudes} compras={datos.misCompras} />}
-        {admin && tab === "solicitudes" && <Solicitudes publicaciones={admin.publicaciones} resaltada={resaltada} />}
-        {admin && tab === "publicar" && <Publicar elegibles={admin.elegibles} ajustes={admin.ajustes} resaltado={activoInicial} />}
+        {admin && tab === "solicitudes" && <Solicitudes publicaciones={admin.publicaciones} resaltada={resaltada} categorias={admin.categorias} />}
+        {admin && tab === "publicar" && (
+          <Publicar
+            elegibles={admin.elegibles}
+            ajustes={admin.ajustes}
+            resaltado={activoInicial}
+            puedeInventario={datos.permisos.gestionar}
+            categorias={admin.categorias}
+            empresas={admin.empresas}
+          />
+        )}
         {admin && tab === "ventas" && <Ventas ventas={admin.ventas} ventaInicial={ventaInicial} />}
         {admin && tab === "vista" && (
           <Catalogo publicaciones={datos.catalogo} esColaborador={false} modo="admin" onVerSolicitudes={(id) => cambiarTab("solicitudes", id)} />

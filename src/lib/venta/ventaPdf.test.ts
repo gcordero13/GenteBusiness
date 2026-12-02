@@ -16,6 +16,7 @@ const VENTA: VentaDetalle = {
   numero: "VTA-2026-0003",
   publicacionId: "p1",
   publicacionNumero: "PUB-2026-0007",
+  origen: "inventario",
   activoId: "a1",
   etiqueta: "GSB-0042",
   nombre: "Laptop Dell Latitude",
@@ -35,6 +36,8 @@ const VENTA: VentaDetalle = {
   categoria: "Computadoras portátiles",
   identificacion: "SN-ABC123",
   fotoUrl: null,
+  fotos: [],
+  ubicacion: null,
   empresa: "Gente Sánchez Business",
   puesto: "Analista contable",
   checklist: {},
@@ -166,6 +169,34 @@ describe("generarAcuseVentaPdf", () => {
     expect(t).toContain("Serial no registrado");
     expect(t).toContain("Detalle -> v");
     expect(t).not.toContain("😀");
+  });
+});
+
+describe("generarAcuseVentaPdf · artículo (Fase C)", () => {
+  it("prints a free article with its title and category, its photo and no serial or erasure clause", async () => {
+    const articulo: VentaDetalle = {
+      ...VENTA,
+      origen: "articulo",
+      activoId: null,
+      etiqueta: null,
+      nombre: "Escritorio ejecutivo en L",
+      modelo: null,
+      categoria: "Mobiliario",
+      identificacion: null,
+      fotoUrl: "https://x/1.jpg",
+      fotos: ["https://x/1.jpg"],
+      ubicacion: "Almacén central",
+    };
+    const doc = await cargar(articulo, { foto: PNG_1X1 });
+    const t = textos(doc);
+    expect(t).toContain("Artículo vendido");
+    expect(t).toContain("Escritorio ejecutivo en L");
+    expect(t).toContain("Mobiliario");
+    expect(t).not.toContain("Serial no registrado");
+    expect(t).not.toContain("GSB-0042");
+    expect(t).not.toMatch(/borrado seguro/);
+    expect(t).toMatch(/El artículo se vende en el estado/);
+    expect(imagenes(doc)).toBeGreaterThan(0);
   });
 });
 

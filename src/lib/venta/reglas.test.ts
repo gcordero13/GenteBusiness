@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   ajustarCuotas,
+  condicionesSolicitud,
+  condicionesVenta,
   cuotasSugeridas,
   montosCuotas,
   motivosNoElegible,
+  pasosPara,
   precioSugerido,
+  preparacionCompleta,
+  puedeGestionar,
   textoHastaCuotas,
 } from "./reglas";
 import { ganadorSorteo, type Participante } from "./sorteo";
@@ -91,5 +96,69 @@ describe("ganadorSorteo", () => {
 describe("motivosNoElegible", () => {
   it("has no policies yet", () => {
     expect(motivosNoElegible({ contactoId: "c", ingreso: "2026-11-01", comprasPrevias: ["2026-09-18"] })).toEqual([]);
+  });
+});
+
+describe("preparación por origen (Fase C)", () => {
+  it("keeps the five IT steps for inventory equipment, with the certificate on the erasure", () => {
+    const pasos = pasosPara("inventario");
+    expect(pasos.map((p) => p.clave)).toEqual(["borrado", "dominio", "cuentas", "sim", "etiqueta"]);
+    expect(pasos.filter((p) => p.requiereCertificado).map((p) => p.clave)).toEqual(["borrado"]);
+  });
+
+  it("asks a free article for a single review, without certificate", () => {
+    expect(pasosPara("articulo")).toEqual([{ clave: "revisado", label: "Artículo revisado y listo para entregar", requiereCertificado: false }]);
+  });
+
+  it("is complete only when every step of ITS origin is done", () => {
+    const hecho = { hechoAt: "2026-12-01T10:00:00Z", por: "TI" };
+    const it5 = { borrado: hecho, dominio: hecho, cuentas: hecho, sim: hecho, etiqueta: hecho };
+    expect(preparacionCompleta(it5, "inventario")).toBe(true);
+    expect(preparacionCompleta({ ...it5, sim: undefined }, "inventario")).toBe(false);
+    // The IT steps don't make an article ready, and its review doesn't make equipment ready.
+    expect(preparacionCompleta(it5, "articulo")).toBe(false);
+    expect(preparacionCompleta({ revisado: hecho }, "articulo")).toBe(true);
+    expect(preparacionCompleta({ revisado: hecho }, "inventario")).toBe(false);
+  });
+});
+
+describe("puedeGestionar (Fase C)", () => {
+  const ti = { gestionar: true, publicar: false };
+  const publicador = { gestionar: false, publicar: true };
+  const nadie = { gestionar: false, publicar: false };
+
+  it("lets TI manage every publication, whoever published it", () => {
+    expect(puedeGestionar(ti, "otro", "yo")).toBe(true);
+    expect(puedeGestionar(ti, null, "yo")).toBe(true);
+  });
+
+  it("lets a publisher manage only what they published", () => {
+    expect(puedeGestionar(publicador, "yo", "yo")).toBe(true);
+    expect(puedeGestionar(publicador, "otro", "yo")).toBe(false);
+    // An inventory publication whose publisher left (null) isn't theirs.
+    expect(puedeGestionar(publicador, null, "yo")).toBe(false);
+    expect(puedeGestionar(publicador, "yo", null)).toBe(false);
+  });
+
+  it("gives nothing to someone who neither manages nor publishes (e.g. only approves)", () => {
+    expect(puedeGestionar(nadie, "yo", "yo")).toBe(false);
+  });
+});
+
+describe("condiciones por origen (Fase C)", () => {
+  it("leaves the secure-erasure clause out of an article's acuse and names what was sold", () => {
+    const equipo = condicionesVenta({ empresa: "GSB", precio: 3000, cuotas: 3, formato: rd });
+    const articulo = condicionesVenta({ empresa: "GSB", precio: 3000, cuotas: 3, formato: rd, origen: "articulo" });
+    expect(equipo).toHaveLength(5);
+    expect(equipo.some((c) => c.includes("borrado seguro"))).toBe(true);
+    expect(articulo).toHaveLength(4);
+    expect(articulo.some((c) => c.includes("borrado seguro"))).toBe(false);
+    expect(articulo[0]).toMatch(/^El artículo se vende en el estado en que se encuentra/);
+    expect(articulo[3]).toMatch(/^La propiedad del artículo se transfiere/);
+  });
+
+  it("words the request's conditions for an article", () => {
+    expect(condicionesSolicitud("inventario")).toMatch(/^El equipo se vende/);
+    expect(condicionesSolicitud("articulo")).toMatch(/^El artículo se vende/);
   });
 });

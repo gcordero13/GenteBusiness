@@ -1,12 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { CalendarClock, Check, Copy, Inbox, ShieldCheck, X, type LucideIcon } from "lucide-react";
+import { CalendarClock, Check, ChevronLeft, ChevronRight, Copy, Eye, Inbox, ShieldCheck, X, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
-import type { EstadoVenta, SorteoRegistro } from "@/lib/venta/tipos";
-import { fecha, fechaDia, IconoActivo } from "../inventario-ti/piezas";
+import { formatoRD } from "@/lib/inventario/valor";
+import { CONDICIONES, montosCuotas, type Condicion } from "@/lib/venta/reglas";
+import type { EstadoVenta, OrigenVenta, SorteoRegistro } from "@/lib/venta/tipos";
+import { fecha, fechaDia, IconoActivo, Insignia } from "../inventario-ti/piezas";
 
 // Small shared pieces of the "Venta de activos" screens.
 
@@ -49,7 +51,9 @@ export const FOCO = "outline-none focus-visible:ring-2 focus-visible:ring-[#04B1
 /**
  * The model's photo on a soft teal gradient, or the category icon while
  * there's no photo. `tamano` sizes the icon: the catalog's tall image area
- * wants a big one, list thumbnails a small one that fits.
+ * wants a big one, list thumbnails a small one that fits. `ajuste="cover"` is
+ * for real photos of the unit (articles, Fase C): they fill the frame like a
+ * store's product shot, while a model's catalog image is shown whole.
  */
 export function FotoVenta({
   url,
@@ -57,12 +61,14 @@ export function FotoVenta({
   nombre,
   className,
   tamano = "md",
+  ajuste = "contain",
 }: {
   url: string | null;
   icono: string;
   nombre: string;
   className?: string;
   tamano?: "sm" | "md" | "lg";
+  ajuste?: "contain" | "cover";
 }) {
   return (
     <div
@@ -73,7 +79,11 @@ export function FotoVenta({
     >
       {url ? (
         // eslint-disable-next-line @next/next/no-img-element -- short-lived signed Supabase URL, not worth the image optimizer
-        <img src={url} alt={`Foto de ${nombre}`} className={cn("h-full w-full object-contain drop-shadow-sm", tamano === "lg" ? "p-5" : "p-1.5")} />
+        <img
+          src={url}
+          alt={`Foto de ${nombre}`}
+          className={cn("h-full w-full", ajuste === "cover" ? "object-cover" : cn("object-contain drop-shadow-sm", tamano === "lg" ? "p-5" : "p-1.5"))}
+        />
       ) : (
         <IconoActivo
           icono={icono}
@@ -86,6 +96,194 @@ export function FotoVenta({
         />
       )}
     </div>
+  );
+}
+
+/** Real photos fill their frame; a model's catalog shot is shown whole. */
+export const ajusteFotos = (p: { fotos: string[]; fotosDelModelo: boolean }): "contain" | "cover" => (p.fotos.length && !p.fotosDelModelo ? "cover" : "contain");
+
+/** The small "Artículo" chip that tells a free article apart from IT equipment in lists. */
+export function ChipArticulo({ origen }: { origen: OrigenVenta }) {
+  if (origen !== "articulo") return null;
+  return <Insignia tono="info">Artículo</Insignia>;
+}
+
+/**
+ * The line under a product's name: when equipment was bought, or an
+ * article's year and where it is picked up ("Año 2019 · Se retira en …").
+ */
+export function lineaProducto(p: { origen: OrigenVenta; anioCompra: number | null; ubicacion: string | null }): string {
+  if (p.origen === "articulo") {
+    return [p.anioCompra ? `Año ${p.anioCompra}` : null, p.ubicacion ? `Se retira en ${p.ubicacion}` : null].filter(Boolean).join(" · ");
+  }
+  return p.anioCompra ? `Comprado en ${p.anioCompra}` : "Año de compra no registrado";
+}
+
+const FLECHA = cn(
+  "absolute top-1/2 flex size-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-foreground shadow-md hover:bg-white dark:bg-zinc-900/90",
+  FOCO,
+);
+
+/**
+ * A product's photos with arrows and thumbnails (the store's gallery). The
+ * arrow keys move between photos while it has focus, and each thumbnail is a
+ * button, so the whole gallery works from the keyboard.
+ */
+export function Galeria({
+  fotos,
+  nombre,
+  icono,
+  ajuste,
+  className,
+  children,
+}: {
+  fotos: string[];
+  nombre: string;
+  icono: string;
+  ajuste: "contain" | "cover";
+  className?: string;
+  /** Badges laid over the photo (condition, closing chip). */
+  children?: React.ReactNode;
+}) {
+  const [indice, setIndice] = useState(0);
+  const total = fotos.length;
+  const actual = total ? Math.min(indice, total - 1) : 0;
+  function ir(n: number) {
+    if (total) setIndice((n + total) % total);
+  }
+
+  return (
+    <div className={cn("flex flex-col", className)}>
+      <div
+        role="group"
+        aria-roledescription="galería"
+        aria-label={`Fotos de ${nombre}`}
+        tabIndex={total > 1 ? 0 : undefined}
+        onKeyDown={(e) => {
+          if (total < 2) return;
+          if (e.key === "ArrowRight") {
+            e.preventDefault();
+            ir(actual + 1);
+          } else if (e.key === "ArrowLeft") {
+            e.preventDefault();
+            ir(actual - 1);
+          }
+        }}
+        className={cn("relative min-h-0 flex-1", FOCO)}
+      >
+        <FotoVenta
+          url={fotos[actual] ?? null}
+          icono={icono}
+          nombre={total > 1 ? `${nombre} (${actual + 1} de ${total})` : nombre}
+          tamano="lg"
+          ajuste={ajuste}
+          className="h-full w-full"
+        />
+        {children}
+        {total > 1 && (
+          <>
+            <button type="button" aria-label="Foto anterior" onClick={() => ir(actual - 1)} className={cn(FLECHA, "left-3")}>
+              <ChevronLeft className="size-5" aria-hidden />
+            </button>
+            <button type="button" aria-label="Foto siguiente" onClick={() => ir(actual + 1)} className={cn(FLECHA, "right-3")}>
+              <ChevronRight className="size-5" aria-hidden />
+            </button>
+            <span aria-live="polite" className="absolute right-3 bottom-3 rounded-full bg-[#12264a]/85 px-2 py-0.5 text-[11px] font-medium text-white tabular-nums">
+              {actual + 1} / {total}
+            </span>
+          </>
+        )}
+      </div>
+      {total > 1 && (
+        <ul aria-label="Miniaturas" className="flex gap-2 overflow-x-auto border-t bg-card p-2.5">
+          {fotos.map((url, n) => (
+            <li key={url} className="shrink-0">
+              <button
+                type="button"
+                aria-label={`Ver foto ${n + 1} de ${total}`}
+                aria-current={n === actual ? "true" : undefined}
+                onClick={() => setIndice(n)}
+                className={cn(
+                  "block size-14 overflow-hidden rounded-lg border-2 transition-opacity",
+                  n === actual ? "border-[#04B1AF]" : "border-transparent opacity-70 hover:opacity-100",
+                  FOCO,
+                )}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element -- short-lived signed Supabase URL, not worth the image optimizer */}
+                <img src={url} alt="" className={cn("h-full w-full", ajuste === "cover" ? "object-cover" : "object-contain p-1")} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The live preview of a catalog card while publishing, so whoever publishes
+ * sees what employees will see (inventory rows and the article form).
+ */
+export function VistaPreviaTarjeta({
+  etiqueta,
+  fotoUrl,
+  icono,
+  ajuste = "contain",
+  titulo,
+  categoria,
+  linea,
+  condicion,
+  nota,
+  precio,
+  cuotas,
+  fotos = 0,
+  className,
+}: {
+  /** Accessible name of the preview. */
+  etiqueta: string;
+  fotoUrl: string | null;
+  icono: string;
+  ajuste?: "contain" | "cover";
+  titulo: string;
+  categoria: string;
+  linea?: string;
+  condicion: Condicion;
+  nota: string;
+  precio: number | null;
+  cuotas: number;
+  /** How many photos the gallery will have (shown as a count when more than one). */
+  fotos?: number;
+  className?: string;
+}) {
+  const c = CONDICIONES[condicion];
+  return (
+    <aside aria-label={etiqueta} className={cn("rounded-xl border border-dashed bg-muted/20 p-2.5", className)}>
+      <p className="mb-2 flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+        <Eye className="size-3.5" aria-hidden />
+        Así se verá en el catálogo
+      </p>
+      <div className="flex overflow-hidden rounded-xl border bg-card shadow-sm">
+        <div className="relative w-24 shrink-0">
+          <FotoVenta url={fotoUrl} icono={icono} nombre={titulo || "el artículo"} tamano="sm" ajuste={ajuste} className="h-full min-h-24" />
+          <span className="absolute top-1.5 left-1.5 origin-top-left scale-75">
+            <Insignia tono={c.tono}>{c.label}</Insignia>
+          </span>
+          {fotos > 1 && (
+            <span className="absolute right-1 bottom-1 rounded-full bg-[#12264a]/85 px-1.5 text-[10px] font-medium text-white tabular-nums">{fotos} fotos</span>
+          )}
+        </div>
+        <div className="min-w-0 space-y-0.5 p-2.5">
+          <p className={cn("text-[10px] font-semibold tracking-wide uppercase", TEXTO_TEAL)}>{categoria}</p>
+          <p className="truncate text-sm leading-tight font-bold text-[#12264a] dark:text-white">{titulo || "Nombre del artículo"}</p>
+          {linea && <p className="truncate text-[11px] text-muted-foreground">{linea}</p>}
+          {nota.trim() && <p className="line-clamp-2 text-[11px] text-muted-foreground">{nota.trim()}</p>}
+          <p className="pt-1 text-lg leading-none font-extrabold tabular-nums">{precio != null ? formatoRD(precio) : "RD$ —"}</p>
+          <p className={cn("text-[11px] font-semibold", TEXTO_TEAL)}>
+            {precio == null ? "Indica un precio" : cuotas > 1 ? `desde ${formatoRD(montosCuotas(precio, cuotas)[0])}/cuota` : "En un solo descuento por nómina"}
+          </p>
+        </div>
+      </div>
+    </aside>
   );
 }
 

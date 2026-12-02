@@ -12,6 +12,7 @@ vi.mock("./actions", () => ({ solicitarCompra: vi.fn(async () => ({})) }));
 const publicacion: PublicacionCatalogo = {
   id: "pub-1",
   numero: "PUB-0001",
+  origen: "inventario",
   activoId: "a1",
   etiqueta: "GSB-01021",
   nombre: "Laptop Tesorería 01",
@@ -20,6 +21,9 @@ const publicacion: PublicacionCatalogo = {
   icono: "laptop",
   anioCompra: 2022,
   fotoUrl: null,
+  fotos: [],
+  fotosDelModelo: false,
+  ubicacion: null,
   condicion: "bueno",
   nota: "Incluye cargador",
   precio: 6100,

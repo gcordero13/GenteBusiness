@@ -2,23 +2,87 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Eye, PackagePlus, Settings2, Upload } from "lucide-react";
+import { Boxes, PackagePlus, Settings2, Sofa, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { mostrarGuardado } from "@/components/Guardado";
 import { cn } from "@/lib/utils";
 import { formatoRD } from "@/lib/inventario/valor";
 import { ESTADOS } from "@/lib/inventario/estados";
 import type { EstadoActivo } from "@/lib/inventario/tipos";
-import { CONDICIONES, CUOTAS_MAX_LIMITE, cuotasSugeridas, montosCuotas, type Condicion } from "@/lib/venta/reglas";
+import { CONDICIONES, CUOTAS_MAX_LIMITE, cuotasSugeridas, type Condicion } from "@/lib/venta/reglas";
 import type { Elegible } from "@/lib/venta/tipos";
 import { Insignia } from "../inventario-ti/piezas";
 import { guardarAjustesVenta, publicarActivos } from "./actions";
-import { BOTON_PRIMARIO, CAMPO, FotoVenta, TEXTO_TEAL, Vacio, hoyRD, sumarDias } from "./piezas";
+import { PublicarArticulo } from "./PublicarArticulo";
+import { BOTON_PRIMARIO, CAMPO, FOCO, FotoVenta, Vacio, VistaPreviaTarjeta, hoyRD, sumarDias } from "./piezas";
 
 const ETIQUETA = "block text-xs font-medium text-muted-foreground";
 
-/** TI publishes eligible inventory assets, one row at a time, with a shared closing date. */
+type ModoPublicar = "inventario" | "articulo";
+
+/**
+ * "Publicar": TI publishes eligible inventory assets ("Del inventario de
+ * TI"), and since Fase C anyone with "Agregar" (TI too) publishes a free
+ * company article ("Artículo nuevo"). Publishers who aren't TI only get the
+ * article form.
+ */
 export function Publicar({
+  elegibles,
+  ajustes,
+  resaltado,
+  puedeInventario = true,
+  categorias = [],
+  empresas = [],
+}: {
+  elegibles: Elegible[];
+  ajustes: { porcentajeMinimo: number; diasCierre: number };
+  resaltado: string | null;
+  /** TI (gestionar): may publish inventory assets. */
+  puedeInventario?: boolean;
+  categorias?: string[];
+  empresas?: { id: string; nombre: string }[];
+}) {
+  const [modo, setModo] = useState<ModoPublicar>(puedeInventario ? "inventario" : "articulo");
+
+  return (
+    <div className="space-y-4">
+      {puedeInventario && (
+        <div role="radiogroup" aria-label="Qué publicar" className="flex w-fit max-w-full gap-1 rounded-2xl border bg-card p-1 shadow-sm">
+          {(
+            [
+              ["inventario", "Del inventario de TI", Boxes],
+              ["articulo", "Artículo nuevo", Sofa],
+            ] as const
+          ).map(([clave, label, Icono]) => (
+            <button
+              key={clave}
+              type="button"
+              role="radio"
+              aria-checked={modo === clave}
+              onClick={() => setModo(clave)}
+              className={cn(
+                "inline-flex h-9 items-center gap-2 rounded-xl px-3.5 text-sm whitespace-nowrap transition-colors",
+                FOCO,
+                modo === clave ? "bg-[#036E6C] font-semibold text-white shadow-sm" : "font-medium text-muted-foreground hover:bg-muted hover:text-foreground",
+              )}
+            >
+              <Icono className="size-4" aria-hidden />
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      {modo === "articulo" || !puedeInventario ? (
+        <PublicarArticulo ajustes={ajustes} categorias={categorias} empresas={empresas} />
+      ) : (
+        <PublicarInventario elegibles={elegibles} ajustes={ajustes} resaltado={resaltado} />
+      )}
+    </div>
+  );
+}
+
+/** TI publishes eligible inventory assets, one row at a time, with a shared closing date. */
+function PublicarInventario({
   elegibles,
   ajustes,
   resaltado,
@@ -104,7 +168,6 @@ function FilaElegible({ e, cierre, resaltado }: { e: Elegible; cierre: string; r
   }
 
   const precioVista = Number(precio) > 0 ? Number(precio) : null;
-  const condicionVista = CONDICIONES[condicion];
 
   return (
     <li
@@ -208,29 +271,18 @@ function FilaElegible({ e, cierre, resaltado }: { e: Elegible; cierre: string; r
       </div>
 
       {/* Live preview of the catalog card, so TI sees what employees will see before publishing. */}
-      <aside aria-label={`Vista previa de ${e.etiqueta}`} className="hidden rounded-xl border border-dashed bg-muted/20 p-2.5 sm:block">
-        <p className="mb-2 flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
-          <Eye className="size-3.5" aria-hidden />
-          Así se verá en el catálogo
-        </p>
-        <div className="flex overflow-hidden rounded-xl border bg-card shadow-sm">
-          <div className="relative w-24 shrink-0">
-            <FotoVenta url={e.fotoUrl} icono={e.icono} nombre={titulo} tamano="sm" className="h-full min-h-24" />
-            <span className="absolute top-1.5 left-1.5 origin-top-left scale-75">
-              <Insignia tono={condicionVista.tono}>{condicionVista.label}</Insignia>
-            </span>
-          </div>
-          <div className="min-w-0 space-y-0.5 p-2.5">
-            <p className={cn("text-[10px] font-semibold tracking-wide uppercase", TEXTO_TEAL)}>{e.categoria ?? "Equipo"}</p>
-            <p className="truncate text-sm leading-tight font-bold text-[#12264a] dark:text-white">{titulo}</p>
-            {nota.trim() && <p className="line-clamp-2 text-[11px] text-muted-foreground">{nota.trim()}</p>}
-            <p className="pt-1 text-lg leading-none font-extrabold tabular-nums">{precioVista != null ? formatoRD(precioVista) : "RD$ —"}</p>
-            <p className={cn("text-[11px] font-semibold", TEXTO_TEAL)}>
-              {precioVista == null ? "Indica un precio" : cuotas > 1 ? `desde ${formatoRD(montosCuotas(precioVista, cuotas)[0])}/cuota` : "En un solo descuento por nómina"}
-            </p>
-          </div>
-        </div>
-      </aside>
+      <VistaPreviaTarjeta
+        etiqueta={`Vista previa de ${e.etiqueta}`}
+        className="hidden sm:block"
+        fotoUrl={e.fotoUrl}
+        icono={e.icono}
+        titulo={titulo}
+        categoria={e.categoria ?? "Equipo"}
+        condicion={condicion}
+        nota={nota}
+        precio={precioVista}
+        cuotas={cuotas}
+      />
     </li>
   );
 }

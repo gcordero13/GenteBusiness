@@ -66,7 +66,10 @@ function Seccion({ titulo }: { titulo: string }) {
 
 export function AcuseVentaVista({ venta: v, logoUrl = null }: { venta: VentaDetalle; logoUrl?: string | null }) {
   const sello = SELLOS_VENTA[v.estado];
-  const puntos = condicionesVenta({ empresa: v.empresa, precio: v.precio, cuotas: v.cuotas, formato: formatoRD });
+  const puntos = condicionesVenta({ empresa: v.empresa, precio: v.precio, cuotas: v.cuotas, formato: formatoRD, origen: v.origen });
+  // A free article (Fase C) has no asset tag, model or serial: its title and category describe it.
+  const articulo = v.origen === "articulo";
+  const sinIdentificacion = articulo ? "—" : "Serial no registrado";
   const firmas = firmasVenta(v);
   const cuota = textoCuotaNomina(v.precio, v.cuotas, formatoRD);
   const inicial = (v.categoria || v.nombre || "?").trim().charAt(0).toUpperCase() || "?";
@@ -146,7 +149,7 @@ export function AcuseVentaVista({ venta: v, logoUrl = null }: { venta: VentaDeta
 
           {/* ── Equipment sold ── */}
           <section className="space-y-3">
-            <Seccion titulo="Equipo vendido" />
+            <Seccion titulo={articulo ? "Artículo vendido" : "Equipo vendido"} />
             <div className="overflow-hidden rounded-md border border-[#d5dae1]">
               <table className="w-full table-fixed border-collapse text-left text-[13px]">
                 <thead className="bg-[#12264a] text-white">
@@ -155,7 +158,7 @@ export function AcuseVentaVista({ venta: v, logoUrl = null }: { venta: VentaDeta
                     <th scope="col" className="hidden w-[66px] px-2 py-2 font-semibold sm:table-cell">
                       <span className="sr-only">Foto</span>
                     </th>
-                    <th scope="col" className="px-2.5 py-2 font-semibold">Equipo</th>
+                    <th scope="col" className="px-2.5 py-2 font-semibold">{articulo ? "Artículo" : "Equipo"}</th>
                     <th scope="col" className="hidden w-[28%] px-2.5 py-2 font-semibold sm:table-cell">Identificación</th>
                     <th scope="col" className="w-[34%] px-2.5 py-2 text-right font-semibold sm:w-[20%]">Precio</th>
                   </tr>
@@ -166,7 +169,7 @@ export function AcuseVentaVista({ venta: v, logoUrl = null }: { venta: VentaDeta
                     <td className="hidden px-2 py-2 sm:table-cell">
                       {v.fotoUrl ? (
                         // eslint-disable-next-line @next/next/no-img-element -- short-lived signed Supabase URL, not worth the image optimizer
-                        <img src={v.fotoUrl} alt={`Foto de ${v.modelo || v.nombre}`} className="h-[38px] w-[50px] object-contain" />
+                        <img src={v.fotoUrl} alt={`Foto de ${v.modelo || v.nombre}`} className={cn("h-[38px] w-[50px]", articulo ? "rounded object-cover" : "object-contain")} />
                       ) : (
                         <span
                           aria-hidden
@@ -179,13 +182,14 @@ export function AcuseVentaVista({ venta: v, logoUrl = null }: { venta: VentaDeta
                     <td className="min-w-0 px-2.5 py-2">
                       <p className="font-semibold break-words">{v.nombre || "—"}</p>
                       {v.modelo && <p className="text-xs break-words text-[#5b6472]">{v.modelo}</p>}
+                      {articulo && v.categoria && <p className="text-xs break-words text-[#5b6472]">{v.categoria}</p>}
                       {v.etiqueta && <p className="text-xs font-bold text-[#036E6C]">{v.etiqueta}</p>}
                       <p className="text-[11px] text-[#5b6472]">Condición: {CONDICIONES[v.condicion]?.label ?? v.condicion}</p>
                       {/* On phones the identification folds into the equipment cell. */}
-                      <p className="text-xs break-words text-[#5b6472] sm:hidden">{v.identificacion || "Serial no registrado"}</p>
+                      <p className="text-xs break-words text-[#5b6472] sm:hidden">{v.identificacion || sinIdentificacion}</p>
                     </td>
                     <td className="hidden px-2.5 py-2 break-words sm:table-cell">
-                      {v.identificacion || <span className="text-[#5b6472]">Serial no registrado</span>}
+                      {v.identificacion || <span className="text-[#5b6472]">{sinIdentificacion}</span>}
                     </td>
                     <td className="px-2.5 py-2 text-right font-bold text-[#12264a]">{formatoRD(v.precio)}</td>
                   </tr>

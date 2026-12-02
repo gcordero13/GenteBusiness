@@ -89,12 +89,26 @@ export const ESTADOS_SOLICITUD: Record<"activa" | "retirada" | "ganadora" | "no_
 export const CONDICIONES_SOLICITUD =
   "El equipo se vende en el estado en que se encuentra, sin garantía. Autorizo el descuento por nómina si me lo adjudican.";
 
+/** The same conditions, worded for what is being sold (a free article isn't "equipo"). */
+export function condicionesSolicitud(origen: "inventario" | "articulo"): string {
+  return origen === "articulo" ? CONDICIONES_SOLICITUD.replace("El equipo", "El artículo") : CONDICIONES_SOLICITUD;
+}
+
 // ── Fase B: preparation and the sale's acuse ─────────────────────────────
 
-export type PasoPreparacion = "borrado" | "dominio" | "cuentas" | "sim" | "etiqueta";
+/** Where a publication comes from: an IT inventory asset, or a free article (Fase C). */
+export type OrigenVenta = "inventario" | "articulo";
 
-/** Mandatory before delivering (requirements, verbatim); the erasure needs its certificate attached. */
-export const PASOS_PREPARACION: { clave: PasoPreparacion; label: string; requiereCertificado: boolean }[] = [
+export type PasoPreparacion = "borrado" | "dominio" | "cuentas" | "sim" | "etiqueta" | "revisado";
+
+export interface DefPaso {
+  clave: PasoPreparacion;
+  label: string;
+  requiereCertificado: boolean;
+}
+
+/** Mandatory before delivering IT equipment (requirements, verbatim); the erasure needs its certificate attached. */
+export const PASOS_PREPARACION: DefPaso[] = [
   { clave: "borrado", label: "Borrado seguro de datos (certificado generado)", requiereCertificado: true },
   { clave: "dominio", label: "Retirar del dominio, Intune y antivirus", requiereCertificado: false },
   { clave: "cuentas", label: "Quitar cuentas y licencias asignadas", requiereCertificado: false },
@@ -102,22 +116,62 @@ export const PASOS_PREPARACION: { clave: PasoPreparacion; label: string; requier
   { clave: "etiqueta", label: "Remover etiqueta de activo GSB", requiereCertificado: false },
 ];
 
-export function preparacionCompleta(checklist: Partial<Record<PasoPreparacion, unknown>>): boolean {
-  return PASOS_PREPARACION.every((p) => !!checklist[p.clave]);
+/**
+ * A free article (a desk, a vehicle…) has no data, domain, accounts or asset
+ * tag to remove: one confirmation that it was checked is enough (Fase C,
+ * user 2026-12-01).
+ */
+export const PASOS_ARTICULO: DefPaso[] = [{ clave: "revisado", label: "Artículo revisado y listo para entregar", requiereCertificado: false }];
+
+export function pasosPara(origen: OrigenVenta): DefPaso[] {
+  return origen === "articulo" ? PASOS_ARTICULO : PASOS_PREPARACION;
 }
 
-/** Conditions printed on the "Acuse de venta de equipo a colaborador" (from the approved mockup). */
-export function condicionesVenta(input: { empresa: string; precio: number; cuotas: number; formato: (n: number) => string }): string[] {
+export function preparacionCompleta(checklist: Partial<Record<PasoPreparacion, unknown>>, origen: OrigenVenta): boolean {
+  return pasosPara(origen).every((p) => !!checklist[p.clave]);
+}
+
+// ── Fase C: free articles and their publishers ───────────────────────────
+
+/** At most this many photos per publication (a gallery, not an album). */
+export const MAX_FOTOS = 8;
+/** Per photo, after the browser compressed it; also the bucket's limit. */
+export const MAX_FOTO_BYTES = 2 * 1024 * 1024;
+export const TIPOS_FOTO = ["image/jpeg", "image/png", "image/webp"];
+export const TITULO_MAX = 120;
+export const CATEGORIA_MAX = 60;
+export const UBICACION_MAX = 160;
+/** An article needs room to describe itself (size, defects, what is included). */
+export const DESCRIPCION_MAX = 1000;
+
+/**
+ * Who may manage a publication (and the sale that comes from it): TI
+ * (gestionar) manages everything; a publisher ("Agregar") only what they
+ * published themselves. Approving stays with the superuser either way.
+ */
+export function puedeGestionar(permisos: { gestionar: boolean; publicar: boolean }, publicadoPor: string | null | undefined, userId: string | null | undefined): boolean {
+  if (permisos.gestionar) return true;
+  return permisos.publicar && !!publicadoPor && !!userId && publicadoPor === userId;
+}
+
+/**
+ * Conditions printed on the acuse (from the approved mockup). A free article
+ * holds no company data, so the secure-erasure clause only applies to IT
+ * equipment, and the wording follows what was sold.
+ */
+export function condicionesVenta(input: { empresa: string; precio: number; cuotas: number; formato: (n: number) => string; origen?: OrigenVenta }): string[] {
   const montos = montosCuotas(input.precio, input.cuotas);
   const cuota =
     montos.length > 1 && montos[montos.length - 1] !== montos[0]
       ? `${input.formato(montos[0])} (la última de ${input.formato(montos[montos.length - 1])})`
       : input.formato(montos[0]);
+  const articulo = input.origen === "articulo";
+  const cosa = articulo ? "artículo" : "equipo";
   return [
-    `El equipo se vende en el estado en que se encuentra, sin garantía ni soporte técnico posterior por parte de ${input.empresa}.`,
-    "El Departamento de Tecnología certifica el borrado seguro de la información de la empresa antes de la entrega.",
+    `El ${cosa} se vende en el estado en que se encuentra, sin garantía ni soporte técnico posterior por parte de ${input.empresa}.`,
+    ...(articulo ? [] : ["El Departamento de Tecnología certifica el borrado seguro de la información de la empresa antes de la entrega."]),
     `Autorizo el descuento por nómina de ${input.formato(input.precio)} en ${input.cuotas} ${input.cuotas === 1 ? "cuota" : "cuotas"} de ${cuota}, conforme a la legislación laboral vigente.`,
     "Si mi relación laboral termina antes de completar el pago, el saldo pendiente se descontará de mis prestaciones en la medida que la ley lo permita.",
-    "La propiedad del equipo se transfiere al aplicarse el primer descuento. Desde ese momento soy responsable de su uso y disposición final.",
+    `La propiedad del ${cosa} se transfiere al aplicarse el primer descuento. Desde ese momento soy responsable de su uso y disposición final.`,
   ];
 }

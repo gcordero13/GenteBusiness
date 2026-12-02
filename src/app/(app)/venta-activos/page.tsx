@@ -9,7 +9,7 @@ const PESTANAS: Pestana[] = ["catalogo", "mis-compras", "solicitudes", "publicar
 
 // Venta de activos a empleados (Fase A, user 2026-12-01). `?tab=` opens a
 // tab, `?publicacion=` highlights a publication in Solicitudes (links from
-// notifications), `?activo=` highlights an asset in Publicar equipos (the
+// notifications), `?activo=` highlights an asset in Publicar › Del inventario de TI (the
 // inventory drawer's "Publicar para venta a empleados"), `?venta=` opens a
 // sale's panel in Ventas (Fase B).
 export default async function VentaActivosPage({

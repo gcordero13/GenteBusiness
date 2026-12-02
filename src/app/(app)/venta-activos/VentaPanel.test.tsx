@@ -49,6 +49,7 @@ function detalle(o: Partial<VentaDetalle> = {}): VentaDetalle {
     numero: "VTA-0001",
     publicacionId: "pub-9",
     publicacionNumero: "PUB-0009",
+    origen: "inventario",
     activoId: "a9",
     etiqueta: "GSB-00900",
     nombre: "Laptop Ventas 02",
@@ -68,6 +69,8 @@ function detalle(o: Partial<VentaDetalle> = {}): VentaDetalle {
     categoria: "Laptops",
     identificacion: null,
     fotoUrl: null,
+    fotos: [],
+    ubicacion: null,
     empresa: "GSB",
     puesto: null,
     checklist: {},
@@ -266,5 +269,47 @@ describe("VentaPanel · RRHH", () => {
     fireEvent.click(within(dialogo).getByRole("button", { name: "Descuento registrado" }));
     await waitFor(() => expect(acciones.registrarDescuento).toHaveBeenCalledWith("v1"));
     await waitFor(() => expect(mostrarGuardado).toHaveBeenCalledWith("Descuento registrado"));
+  });
+});
+
+describe("VentaPanel · artículo (Fase C)", () => {
+  const articulo = (o: Partial<VentaDetalle> = {}) =>
+    detalle({
+      origen: "articulo",
+      activoId: null,
+      etiqueta: null,
+      nombre: "Escritorio ejecutivo",
+      modelo: null,
+      categoria: "Mobiliario",
+      ubicacion: "Almacén central",
+      estado: "aprobada",
+      puede: { aprobar: false, preparar: true, entregar: false, registrarDescuento: false },
+      ...o,
+    });
+
+  it("asks for a single review step, without certificate or IT steps", async () => {
+    await abrir(articulo());
+    expect(screen.getByText("Mobiliario · se retira en Almacén central")).toBeInTheDocument();
+    expect(screen.getByText("Artículo")).toBeInTheDocument();
+    expect(screen.queryByText("GSB-00900")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+    expect(screen.queryByRole("checkbox", { name: /Borrado seguro/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Adjuntar certificado/)).not.toBeInTheDocument();
+    expect(screen.getByText("0/1")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Artículo revisado y listo para entregar/ }));
+    await waitFor(() => expect(acciones.marcarPaso).toHaveBeenCalledWith("v1", "revisado", true));
+  });
+
+  it("can be delivered once reviewed", async () => {
+    await abrir(
+      articulo({
+        checklist: { revisado: { hechoAt: "2026-12-01T16:00:00Z", por: "Rosa Publicadora" } },
+        puede: { aprobar: false, preparar: true, entregar: true, registrarDescuento: false },
+      }),
+    );
+    expect(screen.getByText("1/1")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Entregar y enviar descuento a RRHH/ })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: /Entregar y enviar descuento a RRHH/ }));
+    expect(await screen.findByRole("dialog", { name: "Entregar artículo" })).toBeInTheDocument();
   });
 });

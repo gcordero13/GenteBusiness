@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Dices, Inbox, Trophy, Users } from "lucide-react";
+import { Dices, Inbox, Pencil, Trophy, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { mostrarGuardado } from "@/components/Guardado";
 import { cn } from "@/lib/utils";
@@ -11,7 +11,8 @@ import { CONDICIONES, CUOTAS_MAX_LIMITE, ESTADOS_SOLICITUD, ESTADOS_VENTA } from
 import type { Interesado, PublicacionAdmin } from "@/lib/venta/tipos";
 import { Avatar, Insignia, fecha, fechaDia } from "../inventario-ti/piezas";
 import { adjudicar, cambiarCuotasMax, retirarPublicacion, sortear } from "./actions";
-import { BloqueSorteo, BOTON_PRIMARIO, Confirmar, FotoVenta, Vacio, hoyRD, plural } from "./piezas";
+import { EditarPublicacionDialog } from "./EditarPublicacionDialog";
+import { BloqueSorteo, BOTON_PRIMARIO, ChipArticulo, Confirmar, FotoVenta, Vacio, ajusteFotos, hoyRD, plural } from "./piezas";
 
 /** A quiet bordered chip for a publication's identifiers and dates. */
 function Meta({ children, mono = false, className }: { children: React.ReactNode; mono?: boolean; className?: string }) {
@@ -23,23 +24,34 @@ const ORDEN: Record<PublicacionAdmin["estado"], number> = { abierta: 0, adjudica
 /**
  * TI's view of each publication with the people who asked for it. Open ones
  * first, since they are the ones waiting for a decision; withdrawn ones are
- * left out (the asset already went back to the inventory).
+ * left out (the asset already went back to the inventory). A publisher (Fase
+ * C) only receives their own publications; actions show only where the
+ * viewer may manage (puedeGestionar), so an approver just looks.
  */
-export function Solicitudes({ publicaciones, resaltada }: { publicaciones: PublicacionAdmin[]; resaltada: string | null }) {
+export function Solicitudes({
+  publicaciones,
+  resaltada,
+  categorias = [],
+}: {
+  publicaciones: PublicacionAdmin[];
+  resaltada: string | null;
+  /** Suggestions for an article's category when editing it. */
+  categorias?: string[];
+}) {
   const visibles = publicaciones
     .filter((p) => p.estado !== "retirada")
     .sort((a, b) => ORDEN[a.estado] - ORDEN[b.estado] || a.cierraEl.localeCompare(b.cierraEl));
 
   if (visibles.length === 0)
     return (
-      <Vacio icono={Inbox} pista="Publica equipos desde la pestaña “Publicar equipos”.">
+      <Vacio icono={Inbox} pista="Publica equipos o artículos desde la pestaña “Publicar”.">
         No hay publicaciones.
       </Vacio>
     );
   return (
     <div className="space-y-4">
       {visibles.map((p) => (
-        <TarjetaPublicacion key={p.id} p={p} resaltada={p.id === resaltada} />
+        <TarjetaPublicacion key={p.id} p={p} resaltada={p.id === resaltada} categorias={categorias} />
       ))}
     </div>
   );
@@ -50,10 +62,11 @@ type Pendiente =
   | { tipo: "retirar" }
   | { tipo: "adjudicar"; solicitud: Interesado };
 
-function TarjetaPublicacion({ p, resaltada }: { p: PublicacionAdmin; resaltada: boolean }) {
+function TarjetaPublicacion({ p, resaltada, categorias }: { p: PublicacionAdmin; resaltada: boolean; categorias: string[] }) {
   const router = useRouter();
   const ref = useRef<HTMLElement>(null);
   const [confirmar, setConfirmar] = useState<Pendiente | null>(null);
+  const [editando, setEditando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [guardando, iniciar] = useTransition();
 
@@ -64,6 +77,9 @@ function TarjetaPublicacion({ p, resaltada }: { p: PublicacionAdmin; resaltada: 
   }, [resaltada]);
 
   const abierta = p.estado === "abierta";
+  // Open and the viewer may manage it: the actions bar shows.
+  const gestionable = abierta && p.puedeGestionar;
+  const articulo = p.origen === "articulo";
   const activas = p.solicitudes.filter((s) => s.estado === "activa");
   const cerro = p.cierraEl < hoyRD();
   const titulo = p.modelo ?? p.nombre;
@@ -109,18 +125,25 @@ function TarjetaPublicacion({ p, resaltada }: { p: PublicacionAdmin; resaltada: 
       className={cn("scroll-mt-4 overflow-hidden rounded-2xl border bg-card shadow-sm", resaltada && "border-[#04B1AF] ring-2 ring-[#04B1AF]/60")}
     >
       <header className="flex flex-wrap items-start gap-4 p-4">
-        <FotoVenta url={p.fotoUrl} icono={p.icono} nombre={titulo} tamano="md" className="size-20 shrink-0 rounded-2xl border" />
+        <FotoVenta url={p.fotoUrl} icono={p.icono} nombre={titulo} tamano="md" ajuste={ajusteFotos(p)} className="size-20 shrink-0 rounded-2xl border" />
         <div className="min-w-0 flex-1 basis-56 space-y-1.5">
           <h3 className="flex flex-wrap items-center gap-2 leading-tight font-semibold">
             {p.nombre}
+            <ChipArticulo origen={p.origen} />
             {p.estado === "adjudicada" && <Insignia tono="ok">Adjudicada</Insignia>}
             {p.venta && <Insignia tono={ESTADOS_VENTA[p.venta.estado].tono}>{`${p.venta.numero} · ${ESTADOS_VENTA[p.venta.estado].label}`}</Insignia>}
           </h3>
           {p.modelo && <p className="text-sm text-muted-foreground">{p.modelo}</p>}
+          {articulo && (p.categoria || p.ubicacion) && (
+            <p className="text-sm text-muted-foreground">{[p.categoria, p.ubicacion ? `se retira en ${p.ubicacion}` : null].filter(Boolean).join(" · ")}</p>
+          )}
           <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
             <Meta>{p.numero}</Meta>
-            <Meta mono>{p.etiqueta}</Meta>
-            <Meta>publicado {fecha(p.publicadoAt)}</Meta>
+            {p.etiqueta && <Meta mono>{p.etiqueta}</Meta>}
+            <Meta>
+              publicado {fecha(p.publicadoAt)}
+              {p.publicadoPor && ` por ${p.esMia ? "ti" : p.publicadoPor}`}
+            </Meta>
             {cerro && abierta ? (
               <Meta className="border-amber-300 bg-amber-50 font-medium text-amber-800 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-300">
                 Cerró el {fechaDia(p.cierraEl)}
@@ -137,7 +160,7 @@ function TarjetaPublicacion({ p, resaltada }: { p: PublicacionAdmin; resaltada: 
         </div>
       </header>
 
-      {abierta && (
+      {gestionable && (
         <div className="flex flex-wrap items-center gap-2 border-y bg-muted/30 px-4 py-2.5">
           <label className="flex items-center gap-2 text-sm">
             <span className="text-muted-foreground">Hasta</span>
@@ -156,6 +179,10 @@ function TarjetaPublicacion({ p, resaltada }: { p: PublicacionAdmin; resaltada: 
             </select>
           </label>
           <span className="ml-auto flex flex-wrap gap-2">
+            <Button type="button" variant="outline" className="h-8 gap-1.5" onClick={() => setEditando(true)} aria-label={`Editar ${p.numero}`}>
+              <Pencil className="size-3.5" aria-hidden />
+              Editar
+            </Button>
             {activas.length >= 2 && (
               <Button type="button" className={cn("h-8 gap-1.5", BOTON_PRIMARIO)} onClick={() => setConfirmar({ tipo: "sortear" })}>
                 <Dices className="size-4" aria-hidden />
@@ -181,13 +208,13 @@ function TarjetaPublicacion({ p, resaltada }: { p: PublicacionAdmin; resaltada: 
       )}
 
       {p.solicitudes.length === 0 ? (
-        <p className={cn("flex items-center gap-2 px-4 py-4 text-sm text-muted-foreground", !abierta && "border-t")}>
+        <p className={cn("flex items-center gap-2 px-4 py-4 text-sm text-muted-foreground", !gestionable && "border-t")}>
           <Users className="size-4" aria-hidden />
           Sin solicitudes todavía.
         </p>
       ) : (
         <>
-          <p className={cn("px-4 pt-3 pb-1 text-xs font-semibold text-muted-foreground", !abierta && "border-t")}>
+          <p className={cn("px-4 pt-3 pb-1 text-xs font-semibold text-muted-foreground", !gestionable && "border-t")}>
             {plural(p.solicitudes.length, "solicitud", "solicitudes")}
           </p>
           <ul className="space-y-1 px-2 pb-2" aria-label={`Solicitudes de ${p.numero}`}>
@@ -218,7 +245,7 @@ function TarjetaPublicacion({ p, resaltada }: { p: PublicacionAdmin; resaltada: 
                     </p>
                   </div>
                   <span className="rounded-full border px-2 py-0.5 text-xs font-medium tabular-nums">{plural(s.cuotas, "cuota", "cuotas")}</span>
-                  {abierta && s.estado === "activa" ? (
+                  {gestionable && s.estado === "activa" ? (
                     <Button type="button" size="sm" variant="outline" onClick={() => setConfirmar({ tipo: "adjudicar", solicitud: s })}>
                       Adjudicar
                     </Button>
@@ -236,13 +263,15 @@ function TarjetaPublicacion({ p, resaltada }: { p: PublicacionAdmin; resaltada: 
 
       {confirmar && (
         <Confirmar
-          titulo={confirmar.tipo === "sortear" ? `Sortear ${p.numero}` : confirmar.tipo === "adjudicar" ? "Adjudicar equipo" : "Retirar publicación"}
+          titulo={confirmar.tipo === "sortear" ? `Sortear ${p.numero}` : confirmar.tipo === "adjudicar" ? (articulo ? "Adjudicar artículo" : "Adjudicar equipo") : "Retirar publicación"}
           texto={
             confirmar.tipo === "sortear"
               ? `Se elegirá al azar un ganador entre las ${activas.length} solicitudes activas. El sorteo es auditable: se guardan la semilla, la fecha y el orden de los participantes. Se crea una venta pendiente de aprobación.`
               : confirmar.tipo === "adjudicar"
                 ? `¿Adjudicar ${titulo} a ${confirmar.solicitud.nombre}? Se crea una venta pendiente de aprobación y las demás solicitudes quedan no adjudicadas.`
-                : "El equipo vuelve a Archivado y se avisa a los interesados."
+                : articulo
+                  ? "La publicación se cierra y se avisa a los interesados."
+                  : "El equipo vuelve a Archivado y se avisa a los interesados."
           }
           confirmar={confirmar.tipo === "sortear" ? "Sortear" : confirmar.tipo === "adjudicar" ? "Adjudicar" : "Retirar publicación"}
           peligro={confirmar.tipo === "retirar"}
@@ -250,6 +279,7 @@ function TarjetaPublicacion({ p, resaltada }: { p: PublicacionAdmin; resaltada: 
           onCerrar={() => setConfirmar(null)}
         />
       )}
+      {editando && <EditarPublicacionDialog p={p} categorias={categorias} onCerrar={() => setEditando(false)} />}
     </article>
   );
 }

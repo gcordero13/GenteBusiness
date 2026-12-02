@@ -2,18 +2,18 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowUpDown, CheckCircle2, Dices, FileText, Hourglass, MousePointerClick, PackageOpen, Receipt, SearchX, ShieldCheck, ShoppingBag, Users, Wallet } from "lucide-react";
+import { ArrowUpDown, Camera, CheckCircle2, Dices, FileText, Hourglass, MousePointerClick, PackageOpen, Receipt, SearchX, ShieldCheck, ShoppingBag, Users, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { mostrarGuardado } from "@/components/Guardado";
 import { cn } from "@/lib/utils";
 import { formatoRD } from "@/lib/inventario/valor";
-import { CONDICIONES, CONDICIONES_SOLICITUD, ESTADOS_SOLICITUD, ESTADOS_VENTA, montosCuotas, type Condicion } from "@/lib/venta/reglas";
+import { CONDICIONES, ESTADOS_SOLICITUD, ESTADOS_VENTA, condicionesSolicitud, montosCuotas, type Condicion } from "@/lib/venta/reglas";
 import type { MiCompra, MiSolicitudAbierta, PublicacionCatalogo } from "@/lib/venta/tipos";
 import { Insignia, fecha, fechaDia } from "../inventario-ti/piezas";
 import { retirarSolicitud } from "./actions";
 import { SolicitarDialog } from "./SolicitarDialog";
-import { BOTON_PRIMARIO, CAMPO, ChipCierre, FOCO, FotoVenta, PasosVenta, TEXTO_TEAL, Vacio, fechaFlexible, plural } from "./piezas";
+import { BOTON_PRIMARIO, CAMPO, ChipCierre, FOCO, FotoVenta, Galeria, PasosVenta, TEXTO_TEAL, Vacio, ajusteFotos, fechaFlexible, lineaProducto, plural } from "./piezas";
 
 export type OrdenCatalogo = "recientes" | "precio" | "cierre";
 
@@ -84,10 +84,10 @@ function Portada({ total }: { total: number }) {
             Catálogo para colaboradores
           </p>
           <h2 id="titulo-portada-catalogo" className="text-xl font-bold tracking-tight text-[#12264a] sm:text-2xl dark:text-white">
-            Equipos disponibles para ti
+            Equipos y artículos disponibles para ti
           </h2>
           <p className="text-sm text-muted-foreground">
-            {total === 0 ? "Pronto habrá nuevos equipos publicados." : `${plural(total, "equipo publicado", "equipos publicados")} ahora mismo, a precio de colaborador.`}
+            {total === 0 ? "Pronto habrá nuevas publicaciones." : `${plural(total, "publicación", "publicaciones")} ahora mismo, a precio de colaborador.`}
           </p>
         </div>
         <div>
@@ -154,7 +154,7 @@ export function Catalogo({
       <Portada total={publicaciones.length} />
 
       {publicaciones.length === 0 ? (
-        <Vacio icono={PackageOpen} pista="Cuando Tecnología publique equipos aparecerán aquí. Te avisaremos por notificación.">
+        <Vacio icono={PackageOpen} pista="Cuando se publiquen equipos o artículos aparecerán aquí.">
           No hay equipos publicados en este momento.
         </Vacio>
       ) : (
@@ -362,9 +362,13 @@ type PropsTarjeta = {
   onVerSolicitudes: () => void;
 };
 
+/** The eyebrow over a product's name: its category, else what kind of thing it is. */
+const categoriaDe = (p: PublicacionCatalogo) => p.categoria ?? (p.origen === "articulo" ? "Artículo" : "Equipo");
+
 function TarjetaCatalogo({ p, onVerDetalle, ...accion }: PropsTarjeta & { onVerDetalle: () => void }) {
   const condicion = CONDICIONES[p.condicion];
   const titulo = p.modelo ?? p.nombre;
+  const linea = lineaProducto(p);
 
   return (
     <li
@@ -375,7 +379,7 @@ function TarjetaCatalogo({ p, onVerDetalle, ...accion }: PropsTarjeta & { onVerD
       aria-label={titulo}
     >
       <div className="relative overflow-hidden">
-        <FotoVenta url={p.fotoUrl} icono={p.icono} nombre={titulo} tamano="lg" className="h-52 transition-transform duration-300 group-hover:scale-[1.04]" />
+        <FotoVenta url={p.fotoUrl} icono={p.icono} nombre={titulo} tamano="lg" ajuste={ajusteFotos(p)} className="h-52 transition-transform duration-300 group-hover:scale-[1.04]" />
         <span className="absolute top-3 left-3 [&>span]:shadow-sm">
           <Insignia tono={condicion.tono}>{condicion.label}</Insignia>
         </span>
@@ -386,10 +390,17 @@ function TarjetaCatalogo({ p, onVerDetalle, ...accion }: PropsTarjeta & { onVerD
             {plural(p.interesados, "interesado", "interesados")}
           </span>
         )}
+        {/* More than one photo: say so, like a store's gallery hint; the detail shows them all. */}
+        {p.fotos.length > 1 && !p.fotosDelModelo && (
+          <span className="absolute right-3 bottom-3 inline-flex items-center gap-1 rounded-full bg-[#12264a]/85 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm">
+            <Camera className="size-3" aria-hidden />
+            {plural(p.fotos.length, "foto", "fotos")}
+          </span>
+        )}
       </div>
       <div className="flex flex-1 flex-col gap-3 p-4">
         <div className="space-y-0.5">
-          <p className={cn("text-[11px] font-semibold tracking-wide uppercase", TEXTO_TEAL)}>{p.categoria ?? "Equipo"}</p>
+          <p className={cn("text-[11px] font-semibold tracking-wide uppercase", TEXTO_TEAL)}>{categoriaDe(p)}</p>
           <h3 className="leading-snug font-bold text-[#12264a] dark:text-white">
             {/* Stretched over the whole card (::after) so any click opens the product, like an online store; the CTA sits above it. */}
             <button
@@ -401,7 +412,7 @@ function TarjetaCatalogo({ p, onVerDetalle, ...accion }: PropsTarjeta & { onVerD
               {titulo}
             </button>
           </h3>
-          <p className="text-xs text-muted-foreground">{p.anioCompra ? `Comprado en ${p.anioCompra}` : "Año de compra no registrado"}</p>
+          {linea && <p className="text-xs text-muted-foreground">{linea}</p>}
         </div>
         {p.nota && <p className="line-clamp-2 text-sm text-muted-foreground">{p.nota}</p>}
         <div className="mt-auto space-y-0.5">
@@ -422,38 +433,54 @@ function TarjetaCatalogo({ p, onVerDetalle, ...accion }: PropsTarjeta & { onVerD
 function DetalleProducto({ p, onCerrar, ...accion }: PropsTarjeta & { onCerrar: () => void }) {
   const condicion = CONDICIONES[p.condicion];
   const titulo = p.modelo ?? p.nombre;
+  const articulo = p.origen === "articulo";
   const opciones = Array.from({ length: Math.max(1, p.cuotasMax) }, (_, i) => i + 1);
-  const specs: [string, React.ReactNode][] = [
-    ["Categoría", p.categoria ?? "—"],
-    ["Modelo", p.modelo ?? "—"],
-    ["Año de compra", p.anioCompra ?? "—"],
-    [
-      "Condición",
-      <Insignia key="c" tono={condicion.tono}>
-        {condicion.label}
-      </Insignia>,
-    ],
-    ["Cierre de solicitudes", fechaDia(p.cierraEl)],
-  ];
+  const insignia = (
+    <Insignia key="c" tono={condicion.tono}>
+      {condicion.label}
+    </Insignia>
+  );
+  // An article has no model or purchase record: its year and where it's picked up matter instead.
+  const specs: [string, React.ReactNode][] = articulo
+    ? [
+        ["Categoría", p.categoria ?? "—"],
+        ["Año", p.anioCompra ?? "—"],
+        ["Condición", insignia],
+        ["Se retira en", p.ubicacion ?? "—"],
+        ["Cierre de solicitudes", fechaDia(p.cierraEl)],
+      ]
+    : [
+        ["Categoría", p.categoria ?? "—"],
+        ["Modelo", p.modelo ?? "—"],
+        ["Año de compra", p.anioCompra ?? "—"],
+        ["Condición", insignia],
+        ["Cierre de solicitudes", fechaDia(p.cierraEl)],
+      ];
+  const lineaAnio = articulo ? (p.anioCompra ? `Año ${p.anioCompra}` : null) : p.anioCompra ? `Comprado en ${p.anioCompra}` : null;
 
   return (
     <Dialog open onOpenChange={(o) => !o && onCerrar()}>
       <DialogContent className="top-1/2 flex max-h-[94dvh] -translate-y-1/2 flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl">
         <div className="grid min-h-0 flex-1 overflow-y-auto md:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] md:overflow-hidden">
-          <div className="relative">
-            <FotoVenta url={p.fotoUrl} icono={p.icono} nombre={titulo} tamano="lg" className="h-64 sm:h-80 md:h-full md:min-h-[30rem] [&_img]:p-10" />
+          <Galeria
+            fotos={p.fotos}
+            nombre={titulo}
+            icono={p.icono}
+            ajuste={ajusteFotos(p)}
+            className={cn("h-72 sm:h-96 md:h-full md:min-h-[30rem]", ajusteFotos(p) === "contain" && "[&_[role=group]_img]:p-10")}
+          >
             <span className="absolute top-4 left-4 [&>span]:shadow-sm">
               <Insignia tono={condicion.tono}>{condicion.label}</Insignia>
             </span>
             <ChipCierre cierraEl={p.cierraEl} className="absolute bottom-4 left-4" />
-          </div>
+          </Galeria>
           <div className="flex min-h-0 flex-col md:overflow-y-auto">
             <div className="space-y-5 p-5 sm:p-6">
               <DialogHeader className="gap-1 pr-6">
-                <p className={cn("text-xs font-semibold tracking-wide uppercase", TEXTO_TEAL)}>{p.categoria ?? "Equipo"}</p>
+                <p className={cn("text-xs font-semibold tracking-wide uppercase", TEXTO_TEAL)}>{categoriaDe(p)}</p>
                 <DialogTitle className="text-xl leading-tight font-bold text-[#12264a] sm:text-2xl dark:text-white">{titulo}</DialogTitle>
                 <DialogDescription className="text-xs">
-                  {[p.anioCompra ? `Comprado en ${p.anioCompra}` : null, plural(p.interesados, "interesado", "interesados")].filter(Boolean).join(" · ")}
+                  {[lineaAnio, articulo && p.ubicacion ? `Se retira en ${p.ubicacion}` : null, plural(p.interesados, "interesado", "interesados")].filter(Boolean).join(" · ")}
                 </DialogDescription>
               </DialogHeader>
 
@@ -499,13 +526,18 @@ function DetalleProducto({ p, onCerrar, ...accion }: PropsTarjeta & { onCerrar: 
                 </dl>
                 {/* Identifiers in small print: handy when talking to TI, not a selling point. */}
                 <p className="text-[11px] text-muted-foreground">
-                  <span className="font-mono">{p.etiqueta}</span> · {p.numero}
+                  {p.etiqueta && (
+                    <>
+                      <span className="font-mono">{p.etiqueta}</span> ·{" "}
+                    </>
+                  )}
+                  {p.numero}
                 </p>
               </section>
 
               <p className="flex items-start gap-2 rounded-xl bg-muted/50 px-3 py-2.5 text-xs text-muted-foreground">
                 <ShieldCheck className="mt-px size-3.5 shrink-0" aria-hidden />
-                {CONDICIONES_SOLICITUD}
+                {condicionesSolicitud(p.origen)}
               </p>
             </div>
           </div>
@@ -583,7 +615,7 @@ const MENSAJE_COMPRA: Record<MiCompra["estado"], string> = {
   por_aprobar: "¡Te lo adjudicaron! Falta la aprobación de la venta.",
   // Approved means TI is preparing it (erasure, accounts…); the buyer only needs to know they'll hear back.
   aprobada: "Te avisaremos cuando esté listo para retirar",
-  entregada: "Equipo entregado · Recursos Humanos aplicará el descuento.",
+  entregada: "Entregado · Recursos Humanos aplicará el descuento.",
   en_descuento: "Pagando por descuento de nómina.",
   rechazada: "Esta venta no fue aprobada.",
 };
@@ -601,12 +633,16 @@ function TarjetaCompra({ c }: { c: MiCompra }) {
       </div>
       <div className="space-y-4 p-4">
         <div className="flex items-start gap-3">
-          <span
-            className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#04B1AF]/20 to-[#04B1AF]/5 text-[#036E6C] dark:text-[#5fd6c6]"
-            aria-hidden
-          >
-            <ShoppingBag className="size-5" />
-          </span>
+          {c.fotos[0] ? (
+            <FotoVenta url={c.fotos[0]} icono="otro" nombre={c.modelo ?? c.nombre} ajuste={c.origen === "articulo" ? "cover" : "contain"} className="size-12 shrink-0 rounded-xl border" />
+          ) : (
+            <span
+              className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#04B1AF]/20 to-[#04B1AF]/5 text-[#036E6C] dark:text-[#5fd6c6]"
+              aria-hidden
+            >
+              <ShoppingBag className="size-5" />
+            </span>
+          )}
           <div className="min-w-0 flex-1">
             <p className="leading-tight font-semibold">{c.modelo ?? c.nombre}</p>
             <p className="text-xs text-muted-foreground">

@@ -7,22 +7,25 @@
 // docs/superpowers/specs/2026-12-01-venta-activos-requisitos.md
 //
 // Permissions: gestionar (Editar on venta_activos, TI), aprobar (Autorizar
-// on venta_activos), rrhh (Autorizar on inventario_ti) and the buyer
-// (venta.app_user_id). Every state change is conditional on the current
-// state, so a double click can't apply it twice. Notifications never make an
-// action fail.
+// on venta_activos), rrhh (Autorizar on inventario_ti), the buyer
+// (venta.app_user_id) and, since Fase C, the publisher of a free article
+// (Agregar), who prepares and delivers only the sales of what they published
+// (puedeGestionar). Every state change is conditional on the current state,
+// so a double click can't apply it twice. Notifications never make an action
+// fail.
 
 import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { formatoRD } from "@/lib/inventario/valor";
-import { montosCuotas, PASOS_PREPARACION, preparacionCompleta, type Condicion, type PasoPreparacion } from "@/lib/venta/reglas";
+import { montosCuotas, pasosPara, preparacionCompleta, puedeGestionar, type Condicion, type OrigenVenta, type PasoPreparacion } from "@/lib/venta/reglas";
 import type { EstadoVenta, SorteoRegistro, VentaDetalle } from "@/lib/venta/tipos";
 import {
   avisar,
   eventoInventario,
   eventoVenta,
+  fotosPublicaciones,
   nombreDe,
-  nombreEquipo,
+  nombrePublicacion,
   nombresUsuarios,
   revalidar,
   sesion,
@@ -65,7 +68,8 @@ interface VentaBase {
   numero: string;
   publicacion_id: string;
   solicitud_id: string;
-  activo_id: string;
+  /** Null for a free article. */
+  activo_id: string | null;
   contacto_id: string;
   app_user_id: string;
   precio: number | string;
@@ -76,11 +80,17 @@ interface VentaBase {
   updated_at: string;
   contacts: { first_name: string; last_name: string; departments?: { name: string } | null } | null;
   inv_activos: { etiqueta: string; nombre: string; modelo: string | null } | null;
-  venta_publicaciones: { numero: string } | null;
+  venta_publicaciones: { numero: string; origen: OrigenVenta; titulo: string | null; publicado_por: string | null } | null;
 }
 
 const VENTA_BASE_SELECT =
-  "id, numero, publicacion_id, solicitud_id, activo_id, contacto_id, app_user_id, precio, cuotas, estado, checklist, certificado_path, updated_at, contacts!contacto_id(first_name, last_name, departments(name)), inv_activos!activo_id(etiqueta, nombre, modelo), venta_publicaciones!publicacion_id(numero)";
+  "id, numero, publicacion_id, solicitud_id, activo_id, contacto_id, app_user_id, precio, cuotas, estado, checklist, certificado_path, updated_at, contacts!contacto_id(first_name, last_name, departments(name)), inv_activos!activo_id(etiqueta, nombre, modelo), venta_publicaciones!publicacion_id(numero, origen, titulo, publicado_por)";
+
+const origenDe = (v: { venta_publicaciones: { origen: OrigenVenta } | null }): OrigenVenta => (v.venta_publicaciones?.origen === "articulo" ? "articulo" : "inventario");
+
+/** What the sale is of, for messages: the article's title or the equipment's name. */
+const nombreVendido = (v: Pick<VentaBase, "venta_publicaciones" | "inv_activos">) =>
+  nombrePublicacion({ origen: v.venta_publicaciones?.origen, titulo: v.venta_publicaciones?.titulo, inv_activos: v.inv_activos });
 
 async function ventaBase(admin: Admin, id: string): Promise<VentaBase | null> {
   if (typeof id !== "string" || !id) return null;
@@ -100,8 +110,10 @@ async function cambiarVenta(admin: Admin, id: string, desde: EstadoVenta, cambio
   return !!data?.length;
 }
 
-async function tiMenos(admin: Admin, yo: string): Promise<string[]> {
-  return (await usuariosConPermiso(admin, "can_edit").catch(() => [])).map((u) => u.id).filter((id) => id !== yo);
+/** TI plus the publisher of the sale's publication (who prepares an article), minus whoever acted. */
+async function gestoresMenos(admin: Admin, yo: string, publicadoPor: string | null | undefined): Promise<string[]> {
+  const ti = (await usuariosConPermiso(admin, "can_edit").catch(() => [])).map((u) => u.id);
+  return [...new Set([...ti, publicadoPor ?? ""])].filter((id) => id && id !== yo);
 }
 
 async function nombreUsuario(admin: Admin, user: { id: string; email?: string }): Promise<string> {
@@ -124,7 +136,7 @@ interface VentaDetalleRow {
   id: string;
   numero: string;
   publicacion_id: string;
-  activo_id: string;
+  activo_id: string | null;
   contacto_id: string;
   app_user_id: string;
   precio: number | string;
@@ -156,13 +168,23 @@ interface VentaDetalleRow {
     imei2: string | null;
     company_id: string | null;
   } | null;
-  venta_publicaciones: { numero: string; condicion: Condicion; nota: string | null } | null;
+  venta_publicaciones: {
+    numero: string;
+    condicion: Condicion;
+    nota: string | null;
+    origen: OrigenVenta;
+    titulo: string | null;
+    categoria: string | null;
+    company_id: string | null;
+    ubicacion: string | null;
+    publicado_por: string | null;
+  } | null;
 }
 
 const VENTA_DETALLE_SELECT =
-  "id, numero, publicacion_id, activo_id, contacto_id, app_user_id, precio, cuotas, forma, sorteo_id, estado, created_at, aprobada_por, aprobada_at, motivo_rechazo, checklist, certificado_path, entregada_at, firma_path, tecnico_nombre, rrhh_registrado_at, rrhh_nombre, contacts!contacto_id(first_name, last_name, position, departments(name)), inv_activos!activo_id(etiqueta, nombre, modelo, modelo_id, categoria_id, serie, mac, imei, imei2, company_id), venta_publicaciones!publicacion_id(numero, condicion, nota)";
+  "id, numero, publicacion_id, activo_id, contacto_id, app_user_id, precio, cuotas, forma, sorteo_id, estado, created_at, aprobada_por, aprobada_at, motivo_rechazo, checklist, certificado_path, entregada_at, firma_path, tecnico_nombre, rrhh_registrado_at, rrhh_nombre, contacts!contacto_id(first_name, last_name, position, departments(name)), inv_activos!activo_id(etiqueta, nombre, modelo, modelo_id, categoria_id, serie, mac, imei, imei2, company_id), venta_publicaciones!publicacion_id(numero, condicion, nota, origen, titulo, categoria, company_id, ubicacion, publicado_por)";
 
-/** One sale for TI, approvers, RRHH or the buyer themselves; null otherwise. */
+/** One sale for TI, approvers, RRHH, the publisher of its publication or the buyer themselves; null otherwise. */
 export async function cargarVentaDetalle(ventaId: string): Promise<VentaDetalle | null> {
   const { user, permisos } = await sesion();
   if (!user || typeof ventaId !== "string" || !ventaId) return null;
@@ -170,13 +192,21 @@ export async function cargarVentaDetalle(ventaId: string): Promise<VentaDetalle 
   const { data } = await admin.from("venta_ventas").select(VENTA_DETALLE_SELECT).eq("id", ventaId).maybeSingle();
   const v = (data ?? null) as unknown as VentaDetalleRow | null;
   if (!v) return null;
-  if (!permisos.gestionar && !permisos.aprobar && !permisos.rrhh && v.app_user_id !== user.id) return null;
+  const pub = v.venta_publicaciones;
+  const gestiona = puedeGestionar(permisos, pub?.publicado_por, user.id);
+  if (!gestiona && !permisos.aprobar && !permisos.rrhh && v.app_user_id !== user.id) return null;
 
+  const origen: OrigenVenta = pub?.origen === "articulo" ? "articulo" : "inventario";
+  const articulo = origen === "articulo";
   const a = v.inv_activos;
   const checklistRow: Checklist = v.checklist ?? {};
+  // The seller: the article's company, else the asset's.
+  const companyId = articulo ? (pub?.company_id ?? null) : (a?.company_id ?? null);
 
   const [categoria, empresa, fotoPath, firmaUrl, sorteoRow, eventosRows] = await Promise.all([
-    a?.categoria_id
+    articulo
+      ? Promise.resolve(pub?.categoria?.trim() || null)
+      : a?.categoria_id
       ? admin
           .from("inv_categorias")
           .select("nombre")
@@ -184,11 +214,11 @@ export async function cargarVentaDetalle(ventaId: string): Promise<VentaDetalle 
           .maybeSingle()
           .then(({ data: c }) => (c as { nombre: string } | null)?.nombre ?? null)
       : Promise.resolve(null),
-    a?.company_id
+    companyId
       ? admin
           .from("companies")
           .select("name")
-          .eq("id", a.company_id)
+          .eq("id", companyId)
           .maybeSingle()
           .then(({ data: c }) => (c as { name: string | null } | null)?.name ?? null)
       : Promise.resolve(null),
@@ -233,12 +263,8 @@ export async function cargarVentaDetalle(ventaId: string): Promise<VentaDetalle 
       .then(({ data: e }) => (e ?? []) as { id: string; tipo: string; detalle: string | null; app_user_id: string | null; created_at: string }[]),
   ]);
 
-  const fotoUrl = fotoPath
-    ? await admin.storage
-        .from("inventario-modelos")
-        .createSignedUrl(fotoPath, 3600)
-        .then(({ data: d }) => d?.signedUrl ?? null)
-    : null;
+  // The publication's own photos, else (equipment) its model's photo.
+  const fotos = (await fotosPublicaciones(admin, [{ id: v.publicacion_id, modeloFotoPath: articulo ? null : fotoPath }])).get(v.publicacion_id)?.urls ?? [];
 
   const nombres = await nombresUsuarios(admin, [
     v.aprobada_por ?? "",
@@ -248,7 +274,7 @@ export async function cargarVentaDetalle(ventaId: string): Promise<VentaDetalle 
   ]);
 
   const checklist: VentaDetalle["checklist"] = {};
-  for (const p of PASOS_PREPARACION) {
+  for (const p of pasosPara(origen)) {
     const hecho = checklistRow[p.clave];
     if (hecho?.hecho_at) checklist[p.clave] = { hechoAt: hecho.hecho_at, por: (hecho.por && nombres.get(hecho.por)) || "—" };
   }
@@ -264,16 +290,17 @@ export async function cargarVentaDetalle(ventaId: string): Promise<VentaDetalle 
       }
     : null;
 
-  const completa = preparacionCompleta(checklistRow);
+  const completa = preparacionCompleta(checklistRow, origen);
   return {
     id: v.id,
     numero: v.numero,
     publicacionId: v.publicacion_id,
-    publicacionNumero: v.venta_publicaciones?.numero ?? "—",
+    publicacionNumero: pub?.numero ?? "—",
+    origen,
     activoId: v.activo_id,
-    etiqueta: a?.etiqueta ?? "—",
-    nombre: a?.nombre ?? "Equipo",
-    modelo: a?.modelo ?? null,
+    etiqueta: articulo ? null : (a?.etiqueta ?? "—"),
+    nombre: articulo ? pub?.titulo?.trim() || "Artículo" : (a?.nombre ?? "Equipo"),
+    modelo: articulo ? null : (a?.modelo ?? null),
     contactoId: v.contacto_id,
     comprador: nombreDe(v.contacts),
     departamento: v.contacts?.departments?.name ?? null,
@@ -287,8 +314,10 @@ export async function cargarVentaDetalle(ventaId: string): Promise<VentaDetalle 
     condicion: v.venta_publicaciones?.condicion ?? "bueno",
     nota: v.venta_publicaciones?.nota ?? null,
     categoria,
-    identificacion: a ? identificacion(a) : null,
-    fotoUrl,
+    identificacion: !articulo && a ? identificacion(a) : null,
+    fotoUrl: fotos[0] ?? null,
+    fotos,
+    ubicacion: articulo ? pub?.ubicacion?.trim() || null : null,
     empresa: empresa?.trim() || EMPRESA_POR_DEFECTO,
     puesto: v.contacts?.position ?? null,
     checklist,
@@ -309,8 +338,8 @@ export async function cargarVentaDetalle(ventaId: string): Promise<VentaDetalle 
     })),
     puede: {
       aprobar: permisos.aprobar && v.estado === "por_aprobar",
-      preparar: permisos.gestionar && v.estado === "aprobada",
-      entregar: permisos.gestionar && v.estado === "aprobada" && completa,
+      preparar: gestiona && v.estado === "aprobada",
+      entregar: gestiona && v.estado === "aprobada" && completa,
       registrarDescuento: permisos.rrhh && v.estado === "entregada",
     },
   };
@@ -332,22 +361,25 @@ export async function aprobarVenta(ventaId: string): Promise<Resultado> {
     return { error: "Esta venta ya no está pendiente de aprobación." };
   }
 
-  const equipo = nombreEquipo(v.inv_activos);
+  const equipo = nombreVendido(v);
   const comprador = nombreDe(v.contacts);
+  const articulo = origenDe(v) === "articulo";
   await Promise.all([
     eventoVenta(admin, user.id, [{ publicacionId: v.publicacion_id, ventaId: v.id, tipo: "aprobada", detalle: `${v.numero} · ${comprador}` }]),
-    eventoInventario(admin, user.id, v.activo_id, `Venta aprobada · ${v.numero} · ${comprador}`),
+    v.activo_id ? eventoInventario(admin, user.id, v.activo_id, `Venta aprobada · ${v.numero} · ${comprador}`) : Promise.resolve(),
   ]);
 
-  const texto = `Tu compra de ${equipo} fue aprobada. TI está preparando el equipo; te avisaremos cuando esté listo para retirar.`;
+  const texto = articulo
+    ? `Tu compra de ${equipo} fue aprobada. Se está preparando la entrega; te avisaremos cuando esté listo para retirar.`
+    : `Tu compra de ${equipo} fue aprobada. TI está preparando el equipo; te avisaremos cuando esté listo para retirar.`;
   await avisar(admin, [v.app_user_id], {
     titulo: "Compra aprobada",
     cuerpo: texto,
     ruta: URL_MIS_COMPRAS,
     email: { asunto: `Compra aprobada · ${equipo}`, titulo: "Tu compra fue aprobada", parrafos: [`Hola, ${comprador}.`, `${texto} (${v.numero})`], cta: "Ver mis compras" },
   });
-  await avisar(admin, await tiMenos(admin, user.id), {
-    titulo: "Venta aprobada · prepara el equipo",
+  await avisar(admin, await gestoresMenos(admin, user.id, v.venta_publicaciones?.publicado_por), {
+    titulo: articulo ? "Venta aprobada · prepara el artículo" : "Venta aprobada · prepara el equipo",
     cuerpo: `${v.numero} · ${equipo} · ${comprador}`,
     ruta: urlVenta(v.id),
   });
@@ -398,7 +430,7 @@ export async function rechazarVenta(ventaId: string, motivo: string): Promise<Re
     if (ok?.length) reactivadas++;
   }
 
-  const equipo = nombreEquipo(v.inv_activos);
+  const equipo = nombreVendido(v);
   const comprador = nombreDe(v.contacts);
   const pubNumero = v.venta_publicaciones?.numero ?? "La publicación";
   await Promise.all([
@@ -410,7 +442,7 @@ export async function rechazarVenta(ventaId: string, motivo: string): Promise<Re
         detalle: `${pubNumero} reabierta${reactivadas ? ` · ${reactivadas} solicitud(es) en espera otra vez` : ""}`,
       },
     ]),
-    eventoInventario(admin, user.id, v.activo_id, `Venta rechazada · ${v.numero} · sigue publicado en venta`),
+    v.activo_id ? eventoInventario(admin, user.id, v.activo_id, `Venta rechazada · ${v.numero} · sigue publicado en venta`) : Promise.resolve(),
   ]);
 
   await avisar(admin, [v.app_user_id], {
@@ -424,7 +456,7 @@ export async function rechazarVenta(ventaId: string, motivo: string): Promise<Re
       cta: "Ver mis compras",
     },
   });
-  await avisar(admin, await tiMenos(admin, user.id), {
+  await avisar(admin, await gestoresMenos(admin, user.id, v.venta_publicaciones?.publicado_por), {
     titulo: `Venta rechazada · ${v.numero}`,
     cuerpo: `${equipo} · ${comprador} · la publicación se reabrió`,
     ruta: `/venta-activos?tab=solicitudes&publicacion=${v.publicacion_id}`,
@@ -447,7 +479,7 @@ function tipoCertificado(archivo: File): { ext: string; contentType: string } | 
 /** TI attaches the secure-erasure certificate (PDF or photo). */
 export async function subirCertificado(ventaId: string, archivo: File): Promise<Resultado> {
   const { user, permisos } = await sesion();
-  if (!user || !permisos.gestionar) return { error: SIN_PERMISO };
+  if (!user || (!permisos.gestionar && !permisos.publicar)) return { error: SIN_PERMISO };
   if (!archivo || typeof archivo !== "object" || typeof archivo.arrayBuffer !== "function") return { error: "Elige el archivo del certificado." };
   const tipo = tipoCertificado(archivo);
   if (!tipo) return { error: "El certificado debe ser un PDF o una foto (JPG, PNG o WebP)." };
@@ -457,6 +489,8 @@ export async function subirCertificado(ventaId: string, archivo: File): Promise<
   const admin = createAdminClient();
   const v = await ventaBase(admin, ventaId);
   if (!v) return { error: "No encontramos esa venta." };
+  if (!puedeGestionar(permisos, v.venta_publicaciones?.publicado_por, user.id)) return { error: SIN_PERMISO };
+  if (origenDe(v) === "articulo") return { error: "Los artículos no llevan certificado de borrado." };
   if (v.estado !== "aprobada") return { error: "Solo se adjunta el certificado de una venta aprobada que se está preparando." };
 
   const path = `ventas/${v.id}/certificado-${Date.now()}.${tipo.ext}`;
@@ -500,12 +534,10 @@ export async function urlCertificado(ventaId: string): Promise<{ url?: string; e
   return { url: data.signedUrl };
 }
 
-/** TI ticks or unticks a preparation step (the erasure needs the certificate). */
+/** TI (or the article's publisher) ticks or unticks a preparation step (the erasure needs the certificate). */
 export async function marcarPaso(ventaId: string, paso: PasoPreparacion, hecho: boolean): Promise<Resultado & { completa?: boolean }> {
   const { user, permisos } = await sesion();
-  if (!user || !permisos.gestionar) return { error: SIN_PERMISO };
-  const def = PASOS_PREPARACION.find((p) => p.clave === paso);
-  if (!def) return { error: "Ese paso no existe." };
+  if (!user || (!permisos.gestionar && !permisos.publicar)) return { error: SIN_PERMISO };
   if (typeof hecho !== "boolean") return { error: "Indica si el paso está hecho." };
   const admin = createAdminClient();
 
@@ -514,10 +546,14 @@ export async function marcarPaso(ventaId: string, paso: PasoPreparacion, hecho: 
   for (let intento = 0; intento < 3; intento++) {
     const v = await ventaBase(admin, ventaId);
     if (!v) return { error: "No encontramos esa venta." };
+    if (!puedeGestionar(permisos, v.venta_publicaciones?.publicado_por, user.id)) return { error: SIN_PERMISO };
+    const origen = origenDe(v);
+    const def = pasosPara(origen).find((p) => p.clave === paso);
+    if (!def) return { error: "Ese paso no existe." };
     if (v.estado !== "aprobada") return { error: "Solo se prepara una venta aprobada." };
     const antes: Checklist = v.checklist ?? {};
     const yaHecho = !!antes[paso];
-    if (yaHecho === hecho) return { completa: preparacionCompleta(antes) };
+    if (yaHecho === hecho) return { completa: preparacionCompleta(antes, origen) };
     if (hecho && def.requiereCertificado && !v.certificado_path) return { error: "Adjunta primero el certificado de borrado seguro." };
 
     const despues: Checklist = { ...antes };
@@ -533,26 +569,26 @@ export async function marcarPaso(ventaId: string, paso: PasoPreparacion, hecho: 
       .select("id");
     if (!ok?.length) continue;
 
-    const completa = preparacionCompleta(despues);
+    const completa = preparacionCompleta(despues, origen);
     await eventoVenta(admin, user.id, [
       { publicacionId: v.publicacion_id, ventaId: v.id, tipo: hecho ? "paso" : "paso_deshecho", detalle: `${def.label}${hecho ? "" : " · desmarcado"}` },
     ]);
 
-    if (completa && !preparacionCompleta(antes)) {
+    if (completa && !preparacionCompleta(antes, origen)) {
       // Tell the buyer once, even if a step is unticked and ticked again later.
       const { count } = await admin.from("venta_eventos").select("id", { count: "exact", head: true }).eq("venta_id", v.id).eq("tipo", "lista");
       if (!count) {
-        const equipo = nombreEquipo(v.inv_activos);
+        const equipo = nombreVendido(v);
         const comprador = nombreDe(v.contacts);
         await eventoVenta(admin, user.id, [{ publicacionId: v.publicacion_id, ventaId: v.id, tipo: "lista", detalle: `${v.numero} · listo para retirar` }]);
-        const texto = `Tu equipo ${equipo} está listo para retirar en TI.`;
+        const texto = origen === "articulo" ? `Tu artículo ${equipo} está listo para retirar.` : `Tu equipo ${equipo} está listo para retirar en TI.`;
         await avisar(admin, [v.app_user_id], {
           titulo: "Listo para retirar",
           cuerpo: texto,
           ruta: URL_MIS_COMPRAS,
           email: {
             asunto: `Listo para retirar · ${equipo}`,
-            titulo: "Tu equipo está listo para retirar",
+            titulo: origen === "articulo" ? "Tu artículo está listo para retirar" : "Tu equipo está listo para retirar",
             parrafos: [`Hola, ${comprador}.`, `${texto} Al recibirlo firmarás el acuse de venta (${v.numero}).`],
             cta: "Ver mis compras",
           },
@@ -573,7 +609,7 @@ export async function marcarPaso(ventaId: string, paso: PasoPreparacion, hecho: 
  */
 export async function entregarVenta(ventaId: string, firmaPngDataUrl: string): Promise<Resultado> {
   const { user, permisos } = await sesion();
-  if (!user || !permisos.gestionar) return { error: SIN_PERMISO };
+  if (!user || (!permisos.gestionar && !permisos.publicar)) return { error: SIN_PERMISO };
   const m = typeof firmaPngDataUrl === "string" ? /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(firmaPngDataUrl) : null;
   if (!m) return { error: "La firma no es válida." };
   const bytes = Buffer.from(m[1], "base64");
@@ -583,8 +619,10 @@ export async function entregarVenta(ventaId: string, firmaPngDataUrl: string): P
   const admin = createAdminClient();
   const v = await ventaBase(admin, ventaId);
   if (!v) return { error: "No encontramos esa venta." };
+  if (!puedeGestionar(permisos, v.venta_publicaciones?.publicado_por, user.id)) return { error: SIN_PERMISO };
+  const origen = origenDe(v);
   if (v.estado !== "aprobada") return { error: "Solo se entrega una venta aprobada." };
-  if (!preparacionCompleta(v.checklist ?? {})) return { error: "Completa todos los pasos de preparación antes de entregar." };
+  if (!preparacionCompleta(v.checklist ?? {}, origen)) return { error: "Completa todos los pasos de preparación antes de entregar." };
 
   const path = `ventas/${v.id}/firma-${Date.now()}.png`;
   const { error: upError } = await admin.storage.from(BUCKET).upload(path, bytes, { contentType: "image/png" });
@@ -599,43 +637,17 @@ export async function entregarVenta(ventaId: string, firmaPngDataUrl: string): P
 
   const comprador = nombreDe(v.contacts);
   const departamento = v.contacts?.departments?.name ?? null;
-  const equipo = nombreEquipo(v.inv_activos);
+  const equipo = nombreVendido(v);
   const etiqueta = v.inv_activos?.etiqueta ?? "—";
   const precio = Number(v.precio);
 
-  // The asset is sold: out of the inventory's custody, with the sale in its history.
-  const { error: activoError } = await admin
-    .from("inv_activos")
-    .update({
-      estado: "vendido",
-      contacto_id: null,
-      puesto: null,
-      ubicacion_id: null,
-      acta_entrega_id: null,
-      asignado_at: null,
-      prestamo_hasta: null,
-      updated_at: ahora,
-    })
-    .eq("id", v.activo_id);
-  if (activoError) console.error("Venta de activos: no se pudo marcar el equipo como vendido:", activoError.message);
-  await admin.from("inv_asignaciones").update({ hasta: ahora, motivo_salida: `Vendido · ${v.numero}` }).eq("activo_id", v.activo_id).is("hasta", null);
-  const { error: histError } = await admin.from("inv_asignaciones").insert({
-    activo_id: v.activo_id,
-    contacto_id: v.contacto_id,
-    desde: ahora,
-    hasta: ahora,
-    motivo_salida: `Vendido · ${v.numero}`,
-    registrado_por: user.id,
-  });
-  if (histError) console.error("Venta de activos: no se pudo registrar la venta en el historial:", histError.message);
+  // The asset is sold: out of the inventory's custody, with the sale in its
+  // history. A free article has no asset, so the inventory is left alone.
+  if (v.activo_id) await marcarVendido(admin, { activoId: v.activo_id, contactoId: v.contacto_id, numero: v.numero, ahora, userId: user.id, comprador });
 
-  await Promise.all([
-    eventoInventario(admin, user.id, v.activo_id, `Vendido a ${comprador} · ${v.numero}`),
-    eventoVenta(admin, user.id, [
-      { publicacionId: v.publicacion_id, ventaId: v.id, tipo: "entregada", detalle: `${v.numero} · entregado a ${comprador} · orden de descuento enviada a RRHH` },
-    ]),
+  await eventoVenta(admin, user.id, [
+    { publicacionId: v.publicacion_id, ventaId: v.id, tipo: "entregada", detalle: `${v.numero} · entregado a ${comprador} · orden de descuento enviada a RRHH` },
   ]);
-
   const montos = montosCuotas(precio, v.cuotas);
   const rrhh = (await usuariosConPermiso(admin, "can_authorize", "inventario_ti").catch(() => [])).map((u) => u.id);
   await avisar(admin, rrhh, {
@@ -646,9 +658,11 @@ export async function entregarVenta(ventaId: string, firmaPngDataUrl: string): P
       asunto: `Orden de descuento por nómina · ${v.numero}`,
       titulo: "Orden de descuento por nómina",
       parrafos: [
-        `El Departamento de Tecnología entregó el equipo de la venta ${v.numero}. Registra el descuento por nómina y confírmalo en el portal.`,
+        origen === "articulo"
+          ? `Se entregó el artículo de la venta ${v.numero}. Registra el descuento por nómina y confírmalo en el portal.`
+          : `El Departamento de Tecnología entregó el equipo de la venta ${v.numero}. Registra el descuento por nómina y confírmalo en el portal.`,
         `Colaborador: ${comprador}${departamento ? ` · ${departamento}` : ""}`,
-        `Equipo: ${equipo} (${etiqueta})`,
+        origen === "articulo" ? `Artículo: ${equipo}` : `Equipo: ${equipo} (${etiqueta})`,
         `Total: ${formatoRD(precio)} en ${textoCuotas(v.cuotas)}`,
         `Cuotas: ${montos.map((monto, i) => `${i + 1}) ${formatoRD(monto)}`).join(" · ")}`,
       ],
@@ -662,6 +676,38 @@ export async function entregarVenta(ventaId: string, firmaPngDataUrl: string): P
   });
   revalidarVenta(v.id);
   return {};
+}
+
+/** The sold asset leaves the inventory's custody, with the sale in its assignment history and events. */
+async function marcarVendido(
+  admin: Admin,
+  x: { activoId: string; contactoId: string; numero: string; ahora: string; userId: string; comprador: string },
+) {
+  const { error: activoError } = await admin
+    .from("inv_activos")
+    .update({
+      estado: "vendido",
+      contacto_id: null,
+      puesto: null,
+      ubicacion_id: null,
+      acta_entrega_id: null,
+      asignado_at: null,
+      prestamo_hasta: null,
+      updated_at: x.ahora,
+    })
+    .eq("id", x.activoId);
+  if (activoError) console.error("Venta de activos: no se pudo marcar el equipo como vendido:", activoError.message);
+  await admin.from("inv_asignaciones").update({ hasta: x.ahora, motivo_salida: `Vendido · ${x.numero}` }).eq("activo_id", x.activoId).is("hasta", null);
+  const { error: histError } = await admin.from("inv_asignaciones").insert({
+    activo_id: x.activoId,
+    contacto_id: x.contactoId,
+    desde: x.ahora,
+    hasta: x.ahora,
+    motivo_salida: `Vendido · ${x.numero}`,
+    registrado_por: x.userId,
+  });
+  if (histError) console.error("Venta de activos: no se pudo registrar la venta en el historial:", histError.message);
+  await eventoInventario(admin, x.userId, x.activoId, `Vendido a ${x.comprador} · ${x.numero}`);
 }
 
 /** RRHH confirms the payroll deduction is set up → "En descuento por nómina"; their name goes on the acuse. */
@@ -691,7 +737,7 @@ export async function registrarDescuento(ventaId: string): Promise<Resultado> {
   ]);
   await avisar(admin, [v.app_user_id], {
     titulo: "Tu descuento por nómina quedó registrado",
-    cuerpo: `${nombreEquipo(v.inv_activos)} · ${formatoRD(precio)} en ${textoCuotas(v.cuotas)}`,
+    cuerpo: `${nombreVendido(v)} · ${formatoRD(precio)} en ${textoCuotas(v.cuotas)}`,
     ruta: urlAcuse(v.id),
   });
   revalidarVenta(v.id);

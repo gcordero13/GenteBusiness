@@ -39,7 +39,8 @@ export function EntregarVentaDialog({ venta: v, onCerrar, onEntregada }: { venta
   }
 
   const filas: [string, React.ReactNode][] = [
-    ["Equipo", `${v.nombre} · ${v.etiqueta}${v.modelo ? ` · ${v.modelo}` : ""}`],
+    // A free article has no asset tag or model: its title says what it is.
+    v.origen === "articulo" ? ["Artículo", v.nombre] : ["Equipo", `${v.nombre} · ${v.etiqueta ?? "—"}${v.modelo ? ` · ${v.modelo}` : ""}`],
     ["Comprador", v.comprador],
     ["Total", formatoRD(v.precio)],
     ["Cuotas", `${plural(v.cuotas, "cuota", "cuotas")} de ${formatoRD(montos[0])}`],
@@ -49,14 +50,14 @@ export function EntregarVentaDialog({ venta: v, onCerrar, onEntregada }: { venta
     <Dialog open onOpenChange={(o) => !o && !pendiente && onCerrar()}>
       <DialogContent className="top-1/2 max-h-[92dvh] -translate-y-1/2 gap-4 overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle className="text-lg font-bold">Entregar equipo</DialogTitle>
+          <DialogTitle className="text-lg font-bold">{v.origen === "articulo" ? "Entregar artículo" : "Entregar equipo"}</DialogTitle>
           <DialogDescription>
             {v.numero} · se genera el acuse de venta y Recursos Humanos recibe la orden de descuento.
           </DialogDescription>
         </DialogHeader>
 
         <div className="flex items-center gap-3 rounded-2xl border bg-card p-2.5">
-          <FotoVenta url={v.fotoUrl} icono="otro" nombre={v.modelo ?? v.nombre} className="size-14 shrink-0 rounded-xl" />
+          <FotoVenta url={v.fotoUrl} icono="otro" nombre={v.modelo ?? v.nombre} ajuste={v.origen === "articulo" ? "cover" : "contain"} className="size-14 shrink-0 rounded-xl" />
           <div className="min-w-0 text-sm">
             <p className="truncate font-semibold">{v.modelo ?? v.nombre}</p>
             <p className="text-xs text-muted-foreground">

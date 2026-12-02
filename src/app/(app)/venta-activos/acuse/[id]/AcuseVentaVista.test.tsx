@@ -9,6 +9,7 @@ function venta(extra: Partial<VentaDetalle> = {}): VentaDetalle {
     numero: "VTA-2026-0003",
     publicacionId: "p1",
     publicacionNumero: "PUB-2026-0007",
+    origen: "inventario",
     activoId: "a1",
     etiqueta: "GSB-0042",
     nombre: "Laptop Dell Latitude",
@@ -28,6 +29,8 @@ function venta(extra: Partial<VentaDetalle> = {}): VentaDetalle {
     categoria: "Computadoras portátiles",
     identificacion: "SN-ABC123",
     fotoUrl: null,
+    fotos: [],
+    ubicacion: null,
     empresa: "Gente Sánchez Business",
     puesto: "Analista",
     checklist: {},
@@ -105,5 +108,36 @@ describe("AcuseVentaVista", () => {
     expect(screen.getByRole("img", { name: "Foto de Latitude 5440" })).toHaveAttribute("src", "https://x/foto.jpg");
     expect(screen.getByRole("img", { name: "Gente Sánchez Business" })).toHaveAttribute("src", "https://x/logo.png");
     expect(screen.getAllByText("Serial no registrado").length).toBeGreaterThan(0);
+  });
+
+  it("describes a free article by its title and category, with its first photo and no identification", () => {
+    render(
+      <AcuseVentaVista
+        venta={venta({
+          origen: "articulo",
+          activoId: null,
+          etiqueta: null,
+          nombre: "Escritorio ejecutivo en L",
+          modelo: null,
+          categoria: "Mobiliario",
+          identificacion: null,
+          fotoUrl: "https://x/escritorio-1.jpg",
+          fotos: ["https://x/escritorio-1.jpg", "https://x/escritorio-2.jpg"],
+          ubicacion: "Almacén central",
+        })}
+      />,
+    );
+    expect(screen.getByRole("heading", { level: 1, name: "Acuse de venta de equipo a colaborador" })).toBeInTheDocument();
+    expect(screen.getByText("Artículo vendido")).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Artículo" })).toBeInTheDocument();
+    expect(screen.getByText("Escritorio ejecutivo en L")).toBeInTheDocument();
+    expect(screen.getByText("Mobiliario")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Foto de Escritorio ejecutivo en L" })).toHaveAttribute("src", "https://x/escritorio-1.jpg");
+    expect(screen.queryByText("Serial no registrado")).not.toBeInTheDocument();
+    expect(screen.getAllByText("—").length).toBeGreaterThan(0);
+    // Nothing to erase on a desk: no secure-erasure clause, and the wording says "artículo".
+    expect(screen.queryByText(/borrado seguro/)).not.toBeInTheDocument();
+    expect(screen.getByText(/^El artículo se vende en el estado en que se encuentra/)).toBeInTheDocument();
+    expect(screen.queryByText(/Acta/)).not.toBeInTheDocument();
   });
 });

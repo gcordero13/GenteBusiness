@@ -9,12 +9,12 @@ import { mostrarGuardado } from "@/components/Guardado";
 import { comprimirImagen } from "@/lib/comprimirImagen";
 import { cn } from "@/lib/utils";
 import { formatoRD } from "@/lib/inventario/valor";
-import { CONDICIONES, ESTADOS_VENTA, PASOS_PREPARACION, montosCuotas, preparacionCompleta, type PasoPreparacion } from "@/lib/venta/reglas";
+import { CONDICIONES, ESTADOS_VENTA, montosCuotas, pasosPara, preparacionCompleta, type PasoPreparacion } from "@/lib/venta/reglas";
 import type { VentaDetalle } from "@/lib/venta/tipos";
 import { Avatar, Insignia, Panel, fecha } from "../inventario-ti/piezas";
 import { aprobarVenta, cargarVentaDetalle, marcarPaso, rechazarVenta, registrarDescuento, subirCertificado, urlCertificado, type Resultado } from "./ventaActions";
 import { EntregarVentaDialog } from "./EntregarVentaDialog";
-import { BloqueSorteo, BOTON_PRIMARIO, Confirmar, FotoVenta, PasosVenta, plural } from "./piezas";
+import { BloqueSorteo, BOTON_PRIMARIO, ChipArticulo, Confirmar, FotoVenta, PasosVenta, plural } from "./piezas";
 
 // Venta de activos, Fase B (user, 2026-12-01): one sale's panel in Ventas.
 // Approval (superuser), the mandatory preparation checklist, delivery with
@@ -41,6 +41,11 @@ const EVENTOS: Record<string, string> = {
   lista: "Lista para retirar",
   entregada: "Entregada",
   descuento: "Descuento registrado por RRHH",
+  // Fase C: free articles and their photos.
+  editada: "Publicación editada",
+  foto_agregada: "Foto agregada",
+  foto_quitada: "Foto quitada",
+  fotos_ordenadas: "Fotos reordenadas",
 };
 
 /** Event types are server-side keys; unknown ones still read as words. */
@@ -134,7 +139,10 @@ function Detalle({ v, errorCarga, onCambio }: { v: VentaDetalle; errorCarga: str
   const ultima = montos[montos.length - 1];
   const preparando = v.estado === "aprobada";
   const entregadaOMas = v.estado === "entregada" || v.estado === "en_descuento";
-  const completa = preparacionCompleta(v.checklist);
+  const completa = preparacionCompleta(v.checklist, v.origen);
+  // IT equipment has five steps (erasure with certificate…); a free article one.
+  const pasos = pasosPara(v.origen);
+  const articulo = v.origen === "articulo";
 
   function ejecutar(accion: () => Promise<Resultado>, aviso: string, despues?: () => void) {
     setError(null);
@@ -234,15 +242,22 @@ function Detalle({ v, errorCarga, onCambio }: { v: VentaDetalle; errorCarga: str
         </div>
 
         <div className="flex items-center gap-3 rounded-2xl border bg-card p-2.5 shadow-sm">
-          <FotoVenta url={v.fotoUrl} icono="otro" nombre={v.modelo ?? v.nombre} className="size-16 shrink-0 rounded-xl" />
+          <FotoVenta url={v.fotoUrl} icono="otro" nombre={v.modelo ?? v.nombre} ajuste={articulo ? "cover" : "contain"} className="size-16 shrink-0 rounded-xl" />
           <div className="min-w-0 flex-1 text-sm">
             <p className="font-medium">{v.nombre}</p>
-            <p className="text-xs text-muted-foreground">
-              <span className="font-mono">{v.etiqueta}</span>
-              {v.modelo && ` · ${v.modelo}`}
-            </p>
-            <span className="mt-1 inline-block">
+            {articulo ? (
+              (v.categoria || v.ubicacion) && (
+                <p className="text-xs text-muted-foreground">{[v.categoria, v.ubicacion ? `se retira en ${v.ubicacion}` : null].filter(Boolean).join(" · ")}</p>
+              )
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                <span className="font-mono">{v.etiqueta}</span>
+                {v.modelo && ` · ${v.modelo}`}
+              </p>
+            )}
+            <span className="mt-1 inline-flex flex-wrap gap-1.5">
               <Insignia tono={condicion.tono}>{condicion.label}</Insignia>
+              <ChipArticulo origen={v.origen} />
             </span>
           </div>
         </div>
@@ -316,13 +331,13 @@ function Detalle({ v, errorCarga, onCambio }: { v: VentaDetalle; errorCarga: str
                 </span>
               ) : (
                 <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground tabular-nums">
-                  {PASOS_PREPARACION.filter((p) => v.checklist[p.clave]).length}/{PASOS_PREPARACION.length}
+                  {pasos.filter((p) => v.checklist[p.clave]).length}/{pasos.length}
                 </span>
               )
             }
           >
             <ul className="-mx-1 divide-y">
-              {PASOS_PREPARACION.map((p) => {
+              {pasos.map((p) => {
                 const hecho = v.checklist[p.clave];
                 const sinCertificado = p.requiereCertificado && !v.certificado;
                 // Once delivered the checklist is the record of what was done, not something to edit.

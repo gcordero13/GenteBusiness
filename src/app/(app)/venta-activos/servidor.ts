@@ -1,8 +1,8 @@
 import "server-only";
 
 // Helpers shared by the server actions of "Venta de activos" (Fase A:
-// actions.ts, Fase B: ventaActions.ts). Not a "use server" module: nothing
-// here is callable from the browser.
+// actions.ts, Fase B: ventaActions.ts, Fase C: articulosActions.ts). Not a
+// "use server" module: nothing here is callable from the browser.
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
@@ -10,6 +10,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getSiteUrl } from "@/lib/siteUrl";
 import { sendPushToAppUsers } from "@/lib/sendPushNotification";
 import { sendVentaEmail } from "@/lib/sendInventarioEmail";
+import { CUOTAS_MAX_LIMITE } from "@/lib/venta/reglas";
 import type { PermisosVenta } from "@/lib/venta/tipos";
 
 export type Admin = ReturnType<typeof createAdminClient>;
@@ -21,6 +22,18 @@ export const URL_MIS_COMPRAS = "/venta-activos?tab=mis-compras";
 
 export const hoyRD = () => new Intl.DateTimeFormat("en-CA", { timeZone: ZONA }).format(new Date());
 export const textoCuotas = (n: number) => `${n} ${n === 1 ? "cuota" : "cuotas"}`;
+
+/** TI's note on an inventory publication. */
+export const NOTA_MAX = 500;
+
+/** A real YYYY-MM-DD day (rejects 2026-02-30). */
+export const fechaValida = (s: unknown): s is string => {
+  if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+};
+
+export const cuotasValidas = (n: number, max = CUOTAS_MAX_LIMITE) => Number.isInteger(n) && n >= 1 && n <= max;
 
 // ── Session and lookups ─────────────────────────────────────────────────────
 
@@ -39,6 +52,7 @@ export async function sesion() {
     gestionar: Boolean(f?.can_edit),
     aprobar: Boolean(f?.can_authorize),
     rrhh: Boolean(inventario?.[0]?.can_authorize),
+    publicar: Boolean(f?.can_add),
   };
   return { user, permisos };
 }
@@ -158,4 +172,84 @@ export function nombreEquipo(a: { nombre: string; modelo: string | null } | null
   if (!a) return "Equipo";
   if (a.modelo && !a.nombre.toLowerCase().includes(a.modelo.toLowerCase())) return `${a.nombre} ${a.modelo}`;
   return a.nombre;
+}
+
+/** What a publication sells, for messages: the article's title or the equipment's name. */
+export function nombrePublicacion(p: {
+  origen?: string | null;
+  titulo?: string | null;
+  inv_activos?: { nombre: string; modelo: string | null } | null;
+}): string {
+  if (p.origen === "articulo") return p.titulo?.trim() || "Artículo";
+  return nombreEquipo(p.inv_activos);
+}
+
+// ── Photos (Fase C) ─────────────────────────────────────────────────────────
+
+export const BUCKET_FOTOS = "venta-fotos";
+const BUCKET_MODELOS = "inventario-modelos";
+const FIRMA_SEGUNDOS = 3600;
+
+export interface FotosPublicacion {
+  /** Signed URLs in order: the stored photos, else the model's photo. */
+  urls: string[];
+  /** The stored photos with their ids (to remove or reorder them). */
+  propias: { id: string; url: string }[];
+  /** `urls` is the model's photo, not real photos of this unit. */
+  delModelo: boolean;
+}
+
+/** Signed URLs for many paths of one bucket in one call each 500 (the API's batch). */
+async function firmar(admin: Admin, bucket: string, paths: string[]): Promise<Map<string, string>> {
+  const urls = new Map<string, string>();
+  const unicos = [...new Set(paths.filter(Boolean))];
+  for (let i = 0; i < unicos.length; i += 500) {
+    const { data } = await admin.storage.from(bucket).createSignedUrls(unicos.slice(i, i + 500), FIRMA_SEGUNDOS);
+    for (const d of data ?? []) if (d.path && d.signedUrl) urls.set(d.path, d.signedUrl);
+  }
+  return urls;
+}
+
+/**
+ * The photos of many publications at once: their stored photos in order,
+ * and for an inventory item without its own photos, its model's photo
+ * (`modeloFotoPath`). Ids go in chunks so the query string stays short.
+ */
+export async function fotosPublicaciones(
+  admin: Admin,
+  pubs: { id: string; modeloFotoPath?: string | null }[],
+): Promise<Map<string, FotosPublicacion>> {
+  const ids = [...new Set(pubs.map((p) => p.id))];
+  const filas: { id: string; publicacion_id: string; path: string; orden: number; created_at: string }[] = [];
+  for (let i = 0; i < ids.length; i += 150) {
+    const { data } = await admin
+      .from("venta_fotos")
+      .select("id, publicacion_id, path, orden, created_at")
+      .in("publicacion_id", ids.slice(i, i + 150));
+    filas.push(...((data ?? []) as typeof filas));
+  }
+  filas.sort((a, b) => a.orden - b.orden || a.created_at.localeCompare(b.created_at));
+  const porPub = new Map<string, typeof filas>();
+  for (const f of filas) porPub.set(f.publicacion_id, [...(porPub.get(f.publicacion_id) ?? []), f]);
+
+  const sinFotos = pubs.filter((p) => !porPub.has(p.id) && p.modeloFotoPath);
+  const [propias, modelos] = await Promise.all([
+    firmar(admin, BUCKET_FOTOS, filas.map((f) => f.path)),
+    firmar(admin, BUCKET_MODELOS, sinFotos.map((p) => p.modeloFotoPath ?? "")),
+  ]);
+
+  const resultado = new Map<string, FotosPublicacion>();
+  for (const p of pubs) {
+    const mias = (porPub.get(p.id) ?? []).flatMap((f) => {
+      const url = propias.get(f.path);
+      return url ? [{ id: f.id, url }] : [];
+    });
+    if (mias.length) {
+      resultado.set(p.id, { urls: mias.map((f) => f.url), propias: mias, delModelo: false });
+      continue;
+    }
+    const modelo = p.modeloFotoPath ? modelos.get(p.modeloFotoPath) : undefined;
+    resultado.set(p.id, { urls: modelo ? [modelo] : [], propias: [], delModelo: !!modelo });
+  }
+  return resultado;
 }

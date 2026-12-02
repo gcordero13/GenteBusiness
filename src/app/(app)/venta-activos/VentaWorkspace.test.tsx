@@ -18,6 +18,14 @@ vi.mock("./actions", () => ({
   publicarActivos: vi.fn(async () => ({ publicados: 1 })),
   guardarAjustesVenta: vi.fn(async () => ({})),
 }));
+// Fase C's article actions; the form's own behavior is covered in PublicarArticulo.test.tsx.
+vi.mock("./articulosActions", () => ({
+  publicarArticulo: vi.fn(async () => ({ id: "pub-9" })),
+  subirFotoPublicacion: vi.fn(async () => ({})),
+  quitarFotoPublicacion: vi.fn(async () => ({})),
+  ordenarFotos: vi.fn(async () => ({})),
+  editarPublicacion: vi.fn(async () => ({})),
+}));
 // The sale panel's server actions (Fase B); its own behavior is covered in VentaPanel.test.tsx.
 vi.mock("./ventaActions", () => ({ cargarVentaDetalle: vi.fn(async () => null) }));
 
@@ -25,6 +33,7 @@ function catalogo(o: Partial<PublicacionCatalogo> = {}): PublicacionCatalogo {
   return {
     id: "pub-1",
     numero: "PUB-0001",
+    origen: "inventario",
     activoId: "a1",
     etiqueta: "GSB-01021",
     nombre: "Laptop Tesorería 01",
@@ -33,6 +42,9 @@ function catalogo(o: Partial<PublicacionCatalogo> = {}): PublicacionCatalogo {
     icono: "laptop",
     anioCompra: 2022,
     fotoUrl: null,
+    fotos: [],
+    fotosDelModelo: false,
+    ubicacion: null,
     condicion: "muy_bueno",
     nota: "Incluye cargador",
     precio: 6100,
@@ -63,6 +75,10 @@ function admin(o: Partial<PublicacionAdmin> = {}): PublicacionAdmin {
   return {
     ...base,
     estado: "abierta",
+    publicadoPor: "TI Admin",
+    esMia: false,
+    puedeGestionar: true,
+    fotosGestion: [],
     costo: 52400,
     valorLibros: 6100,
     publicadoAt: "2026-12-01T13:00:00Z",
@@ -78,6 +94,7 @@ const venta: VentaResumen = {
   numero: "VTA-0001",
   publicacionId: "pub-9",
   publicacionNumero: "PUB-0009",
+  origen: "inventario",
   activoId: "a9",
   etiqueta: "GSB-00900",
   nombre: "Laptop Ventas 02",
@@ -92,11 +109,12 @@ const venta: VentaResumen = {
   creadaAt: "2026-12-01T15:00:00Z",
   aprobadaAt: null,
   entregadaAt: null,
+  fotos: [],
 };
 
 function datos(o: Partial<DatosVenta> = {}, conAdmin = true): DatosVenta {
   return {
-    permisos: { ver: true, gestionar: conAdmin, aprobar: false, rrhh: false },
+    permisos: { ver: true, gestionar: conAdmin, aprobar: false, rrhh: false, publicar: false },
     esColaborador: true,
     catalogo: [catalogo()],
     misSolicitudes: [],
@@ -124,6 +142,8 @@ function datos(o: Partial<DatosVenta> = {}, conAdmin = true): DatosVenta {
           ventas: [venta],
           kpis: { publicados: 1, solicitudes: 2, porAprobar: 1, vendidosAnio: 0, recuperadoAnio: 0 },
           ajustes: { porcentajeMinimo: 10, diasCierre: 10 },
+          categorias: ["Laptops", "Mobiliario"],
+          empresas: [{ id: "e1", nombre: "Gente Sánchez Business" }],
         }
       : null,
     ...o,
@@ -219,7 +239,9 @@ describe("VentaWorkspace · colaborador", () => {
             misSolicitudes: [
               { solicitudId: "s1", publicacionId: "pub-1", nombre: "Laptop Tesorería 01", modelo: "ThinkPad E14", precio: 6100, cuotas: 2, cierraEl: "2099-12-11", solicitadoAt: "2026-12-01T14:00:00Z" },
             ],
-            misCompras: [{ ventaId: "v1", numero: "VTA-0001", nombre: "Laptop", modelo: "Latitude 5420", precio: 3000, cuotas: 3, estado: "por_aprobar", fecha: "2026-12-01" }],
+            misCompras: [
+              { ventaId: "v1", numero: "VTA-0001", origen: "inventario", fotos: [], nombre: "Laptop", modelo: "Latitude 5420", precio: 3000, cuotas: 3, estado: "por_aprobar", fecha: "2026-12-01" },
+            ],
           },
           false,
         )}
@@ -362,5 +384,144 @@ describe("VentaWorkspace · administración", () => {
     fireEvent.click(screen.getByRole("button", { name: "Ver solicitudes" }));
     expect(screen.getByRole("tab", { name: /Solicitudes/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("article", { name: "ThinkPad E14 · PUB-0001" }).className).toContain("ring-2");
+  });
+});
+
+describe("VentaWorkspace · artículos (Fase C)", () => {
+  const articulo = catalogo({
+    id: "pub-7",
+    numero: "PUB-0007",
+    origen: "articulo",
+    activoId: null,
+    etiqueta: null,
+    nombre: "Escritorio ejecutivo",
+    modelo: null,
+    categoria: "Mobiliario",
+    icono: "otro",
+    anioCompra: 2019,
+    ubicacion: "Almacén central",
+    nota: "Madera, 1.60 m",
+    fotos: ["https://x/1.jpg", "https://x/2.jpg", "https://x/3.jpg"],
+    fotoUrl: "https://x/1.jpg",
+    fotosDelModelo: false,
+  });
+
+  it("shows an article's card with its cover photo, year and where it is picked up", () => {
+    render(<VentaWorkspace datos={datos({ catalogo: [articulo] }, false)} tabInicial={null} />);
+    const tarjeta = screen.getByRole("listitem", { name: "Escritorio ejecutivo" });
+    expect(within(tarjeta).getByText("Mobiliario")).toBeInTheDocument();
+    expect(within(tarjeta).getByText("Año 2019 · Se retira en Almacén central")).toBeInTheDocument();
+    expect(within(tarjeta).getByText("3 fotos")).toBeInTheDocument();
+    expect(within(tarjeta).getByRole("img", { name: "Foto de Escritorio ejecutivo" })).toHaveAttribute("src", "https://x/1.jpg");
+  });
+
+  it("browses the product gallery with arrows, thumbnails and the keyboard", () => {
+    render(<VentaWorkspace datos={datos({ catalogo: [articulo] }, false)} tabInicial={null} />);
+    fireEvent.click(screen.getByRole("button", { name: "Ver detalle de Escritorio ejecutivo" }));
+    const detalle = screen.getByRole("dialog", { name: "Escritorio ejecutivo" });
+    const principal = () => within(detalle).getByRole("img", { name: /^Foto de Escritorio ejecutivo \(/ });
+
+    expect(principal()).toHaveAccessibleName("Foto de Escritorio ejecutivo (1 de 3)");
+    fireEvent.click(within(detalle).getByRole("button", { name: "Foto siguiente" }));
+    expect(principal()).toHaveAttribute("src", "https://x/2.jpg");
+    fireEvent.click(within(detalle).getByRole("button", { name: "Foto anterior" }));
+    fireEvent.click(within(detalle).getByRole("button", { name: "Foto anterior" }));
+    // It wraps around from the first to the last.
+    expect(principal()).toHaveAccessibleName("Foto de Escritorio ejecutivo (3 de 3)");
+
+    fireEvent.click(within(detalle).getByRole("button", { name: "Ver foto 1 de 3" }));
+    expect(principal()).toHaveAttribute("src", "https://x/1.jpg");
+    expect(within(detalle).getByRole("button", { name: "Ver foto 1 de 3" })).toHaveAttribute("aria-current", "true");
+
+    const galeria = within(detalle).getByRole("group", { name: "Fotos de Escritorio ejecutivo" });
+    fireEvent.keyDown(galeria, { key: "ArrowRight" });
+    expect(principal()).toHaveAttribute("src", "https://x/2.jpg");
+    fireEvent.keyDown(galeria, { key: "ArrowLeft" });
+    expect(principal()).toHaveAttribute("src", "https://x/1.jpg");
+
+    // An article's specifications and conditions, with no asset tag.
+    expect(within(detalle).getByText("Se retira en")).toBeInTheDocument();
+    expect(within(detalle).getByText("Almacén central")).toBeInTheDocument();
+    expect(within(detalle).getByText("PUB-0007")).toBeInTheDocument();
+    expect(within(detalle).getByText(/^El artículo se vende en el estado en que se encuentra/)).toBeInTheDocument();
+  });
+
+  it("shows inventory equipment without its own photos as before, with no gallery controls", () => {
+    render(
+      <VentaWorkspace
+        datos={datos({ catalogo: [catalogo({ fotos: ["https://x/modelo.png"], fotoUrl: "https://x/modelo.png", fotosDelModelo: true })] }, false)}
+        tabInicial={null}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Ver detalle de ThinkPad E14" }));
+    const detalle = screen.getByRole("dialog", { name: "ThinkPad E14" });
+    expect(within(detalle).getByRole("img", { name: "Foto de ThinkPad E14" })).toHaveAttribute("src", "https://x/modelo.png");
+    expect(within(detalle).queryByRole("button", { name: "Foto siguiente" })).not.toBeInTheDocument();
+  });
+
+  function datosPublicador(pubs: PublicacionAdmin[]) {
+    const base = datos();
+    return datos({
+      permisos: { ver: true, gestionar: false, aprobar: false, rrhh: false, publicar: true },
+      admin: { ...base.admin!, publicaciones: pubs, elegibles: [] },
+    });
+  }
+
+  const miArticulo = admin({
+    id: "pub-7",
+    numero: "PUB-0007",
+    origen: "articulo",
+    activoId: null,
+    etiqueta: null,
+    nombre: "Escritorio ejecutivo",
+    modelo: null,
+    categoria: "Mobiliario",
+    ubicacion: "Almacén central",
+    esMia: true,
+    publicadoPor: "Rosa Publicadora",
+    valorLibros: null,
+    costo: null,
+  });
+
+  it("gives a publisher the administration side, publishing only articles", () => {
+    render(<VentaWorkspace datos={datosPublicador([miArticulo])} tabInicial={null} />);
+    expect(screen.getByRole("radio", { name: "Vista administración" })).toHaveAttribute("aria-checked", "true");
+    const tarjeta = screen.getByRole("article", { name: "Escritorio ejecutivo · PUB-0007" });
+    expect(within(tarjeta).getByText("Artículo")).toBeInTheDocument();
+    expect(within(tarjeta).getByText(/por ti/)).toBeInTheDocument();
+    expect(within(tarjeta).getByText("Mobiliario · se retira en Almacén central")).toBeInTheDocument();
+    expect(within(tarjeta).getByRole("button", { name: "Editar PUB-0007" })).toBeInTheDocument();
+    expect(within(tarjeta).getAllByRole("button", { name: "Adjudicar" })).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole("tab", { name: /Publicar/ }));
+    // No inventory to publish: straight to the article form.
+    expect(screen.queryByRole("radiogroup", { name: "Qué publicar" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Nombre del artículo")).toBeInTheDocument();
+  });
+
+  it("lets TI switch between the inventory and a new article", () => {
+    render(<VentaWorkspace datos={datos()} tabInicial="publicar" />);
+    expect(screen.getByRole("radio", { name: "Del inventario de TI" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByLabelText("Precio de venta de GSB-00500")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "Artículo nuevo" }));
+    expect(screen.getByLabelText("Nombre del artículo")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Precio de venta de GSB-00500")).not.toBeInTheDocument();
+  });
+
+  it("shows no actions on a publication the viewer can't manage", () => {
+    render(<VentaWorkspace datos={datosPublicador([admin({ puedeGestionar: false })])} tabInicial="solicitudes" />);
+    expect(screen.queryByRole("button", { name: "Adjudicar" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retirar publicación" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Editar/ })).not.toBeInTheDocument();
+    expect(screen.getAllByText("En espera")).toHaveLength(2);
+  });
+
+  it("lists an article's sale without an asset tag", () => {
+    const v: VentaResumen = { ...venta, origen: "articulo", activoId: null, etiqueta: null, nombre: "Escritorio ejecutivo", modelo: null, fotos: ["https://x/1.jpg"] };
+    render(<VentaWorkspace datos={datos({ admin: { ...datos().admin!, ventas: [v] } })} tabInicial="ventas" />);
+    const fila = screen.getByText("VTA-0001").closest("tr")!;
+    expect(within(fila).getByText("Escritorio ejecutivo")).toBeInTheDocument();
+    expect(within(fila).getByText("Artículo")).toBeInTheDocument();
+    expect(within(fila).queryByText("GSB-00900")).not.toBeInTheDocument();
   });
 });

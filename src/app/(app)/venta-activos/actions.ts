@@ -6,7 +6,9 @@
 // Requirements: docs/superpowers/specs/2026-12-01-venta-activos-requisitos.md
 //
 // Permissions come from venta_activos (Ver = catalog and requests, Editar =
-// TI, Autorizar = approvers) and "Autorizar" on inventario_ti (RRHH). Every
+// TI, Autorizar = approvers, Agregar = publishers of free articles, Fase C)
+// and "Autorizar" on inventario_ti (RRHH). A publisher manages only the
+// publications they published (puedeGestionar), checked here on every action. Every
 // write checks its flag here and goes through the service role; the venta_*
 // tables have no write policies. Only active Agenda contacts may ask to buy.
 // Notifications are best effort: they never make an action fail.
@@ -21,7 +23,9 @@ import {
   cuotasSugeridas,
   motivosNoElegible,
   precioSugerido,
+  puedeGestionar,
   type Condicion,
+  type OrigenVenta,
 } from "@/lib/venta/reglas";
 import { ALGORITMO_SORTEO, ganadorSorteo, ordenarParticipantes, type Participante } from "@/lib/venta/sorteo";
 import type {
@@ -41,12 +45,16 @@ import type {
 } from "@/lib/venta/tipos";
 import {
   avisar,
+  cuotasValidas,
   eventoInventario,
   eventoVenta,
+  fechaValida,
+  fotosPublicaciones,
   hoyRD,
   nombreDe,
-  nombreEquipo,
+  nombrePublicacion,
   nombresUsuarios,
+  NOTA_MAX,
   revalidar,
   sesion,
   SIN_PERMISO,
@@ -66,7 +74,6 @@ export interface Resultado {
 /** Inventory states an asset may be published from (unassigned, no seat). */
 const ESTADOS_ELEGIBLES = ["disponible", "archivado", "danado"];
 const LIMITE_PUBLICACIONES_ADMIN = 500;
-const NOTA_MAX = 500;
 
 const anioRD = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: ZONA, year: "numeric" }).format(new Date(iso));
 
@@ -105,7 +112,13 @@ const ACTIVO_EMB = "id, etiqueta, nombre, modelo, modelo_id, categoria_id, fecha
 interface PublicacionRow {
   id: string;
   numero: string;
-  activo_id: string;
+  origen: OrigenVenta;
+  activo_id: string | null;
+  titulo: string | null;
+  categoria: string | null;
+  anio: number | null;
+  ubicacion: string | null;
+  publicado_por: string | null;
   precio: number | string;
   cuotas_max: number;
   condicion: Condicion;
@@ -116,7 +129,7 @@ interface PublicacionRow {
   inv_activos: ActivoEmb | null;
 }
 
-const PUBLICACION_SELECT = `id, numero, activo_id, precio, cuotas_max, condicion, nota, cierra_el, estado, created_at, inv_activos!activo_id(${ACTIVO_EMB})`;
+const PUBLICACION_SELECT = `id, numero, origen, activo_id, titulo, categoria, anio, ubicacion, publicado_por, precio, cuotas_max, condicion, nota, cierra_el, estado, created_at, inv_activos!activo_id(${ACTIVO_EMB})`;
 
 interface SolicitudRow {
   id: string;
@@ -135,7 +148,7 @@ interface VentaRow {
   id: string;
   numero: string;
   publicacion_id: string;
-  activo_id: string;
+  activo_id: string | null;
   contacto_id: string;
   app_user_id: string;
   precio: number | string;
@@ -146,12 +159,12 @@ interface VentaRow {
   aprobada_at: string | null;
   entregada_at: string | null;
   contacts: ContactoMini | null;
-  inv_activos: { etiqueta: string; nombre: string; modelo: string | null } | null;
-  venta_publicaciones: { numero: string } | null;
+  inv_activos: { etiqueta: string; nombre: string; modelo: string | null; modelo_id: string | null } | null;
+  venta_publicaciones: { numero: string; origen: OrigenVenta; titulo: string | null; publicado_por: string | null } | null;
 }
 
 const VENTA_SELECT =
-  "id, numero, publicacion_id, activo_id, contacto_id, app_user_id, precio, cuotas, forma, estado, created_at, aprobada_at, entregada_at, contacts!contacto_id(first_name, last_name, departments(name)), inv_activos!activo_id(etiqueta, nombre, modelo), venta_publicaciones!publicacion_id(numero)";
+  "id, numero, publicacion_id, activo_id, contacto_id, app_user_id, precio, cuotas, forma, estado, created_at, aprobada_at, entregada_at, contacts!contacto_id(first_name, last_name, departments(name)), inv_activos!activo_id(etiqueta, nombre, modelo, modelo_id), venta_publicaciones!publicacion_id(numero, origen, titulo, publicado_por)";
 
 interface SorteoRow {
   id: string;
@@ -164,11 +177,15 @@ interface SorteoRow {
   realizado_at: string;
 }
 
-/** Everything the page needs for the viewer; null without "Ver" on venta_activos. */
+/** Everything the page needs for the viewer; null without any permission on venta_activos. */
 export async function cargarVenta(): Promise<DatosVenta | null> {
   const { user, permisos } = await sesion();
-  if (!user || (!permisos.ver && !permisos.gestionar && !permisos.aprobar)) return null;
-  const esAdmin = permisos.gestionar || permisos.aprobar;
+  if (!user || (!permisos.ver && !permisos.gestionar && !permisos.aprobar && !permisos.publicar)) return null;
+  // TI and approvers see every publication and sale; a publisher (Fase C)
+  // also gets the administration side, but only over what they published.
+  const alcanceTotal = permisos.gestionar || permisos.aprobar;
+  const esAdmin = alcanceTotal || permisos.publicar;
+  const esPropia = (p: { publicado_por: string | null }) => alcanceTotal || p.publicado_por === user.id;
   const admin = createAdminClient();
 
   const [yo, abiertasRows, { data: cats }, { data: mods }] = await Promise.all([
@@ -183,9 +200,10 @@ export async function cargarVenta(): Promise<DatosVenta | null> {
     ((cats ?? []) as { id: string; nombre: string; vida_util_meses: number | null; icono: string }[]).map((c) => [c.id, c]),
   );
   const fotoPath = new Map(((mods ?? []) as { id: string; foto_path: string | null }[]).map((m) => [m.id, m.foto_path]));
+  const modeloFoto = (a: { modelo_id: string | null } | null | undefined) => (a?.modelo_id ? (fotoPath.get(a.modelo_id) ?? null) : null);
 
-  // Solicitudes: TI needs them all (history of each publication); everyone
-  // else only the active ones (counts and their own).
+  // Solicitudes: managers need them all (history of each publication);
+  // everyone else only the active ones (counts and their own).
   const solicitudesRows = await todas<SolicitudRow>((d, h) => {
     const q = admin.from("venta_solicitudes").select(SOLICITUD_SELECT).order("created_at").range(d, h);
     return esAdmin ? q : q.eq("estado", "activa");
@@ -193,18 +211,22 @@ export async function cargarVenta(): Promise<DatosVenta | null> {
   const activas = solicitudesRows.filter((s) => s.estado === "activa");
   const esMia = (s: { contacto_id: string; app_user_id: string }) => (yo ? s.contacto_id === yo.id : s.app_user_id === user.id);
 
-  // Admin-only reads, in parallel.
-  const [otrasRows, ventasRows, sorteosRows, ajustesRow, elegiblesRows] = esAdmin
+  // Admin-only reads, in parallel. A publisher's are narrowed to their own
+  // publications (and the sales of those).
+  const abiertasPropias = abiertasRows.filter(esPropia);
+  const [otrasRows, ventasTodas, sorteosRows, ajustesRow, elegiblesRows, categoriasRows, empresasRows, misPubIds] = esAdmin
     ? await Promise.all([
-        abiertasRows.length >= LIMITE_PUBLICACIONES_ADMIN
+        abiertasPropias.length >= LIMITE_PUBLICACIONES_ADMIN
           ? Promise.resolve([] as PublicacionRow[])
-          : admin
-              .from("venta_publicaciones")
-              .select(PUBLICACION_SELECT)
-              .neq("estado", "abierta")
-              .order("created_at", { ascending: false })
-              .limit(LIMITE_PUBLICACIONES_ADMIN - abiertasRows.length)
-              .then(({ data }) => (data ?? []) as unknown as PublicacionRow[]),
+          : (() => {
+              const q = admin
+                .from("venta_publicaciones")
+                .select(PUBLICACION_SELECT)
+                .neq("estado", "abierta")
+                .order("created_at", { ascending: false })
+                .limit(LIMITE_PUBLICACIONES_ADMIN - abiertasPropias.length);
+              return (alcanceTotal ? q : q.eq("publicado_por", user.id)).then(({ data }) => (data ?? []) as unknown as PublicacionRow[]);
+            })(),
         todas<VentaRow>((d, h) => admin.from("venta_ventas").select(VENTA_SELECT).order("created_at", { ascending: false }).range(d, h)),
         todas<SorteoRow>((d, h) => admin.from("venta_sorteos").select("*").order("realizado_at").range(d, h)),
         admin
@@ -213,21 +235,42 @@ export async function cargarVenta(): Promise<DatosVenta | null> {
           .eq("id", true)
           .maybeSingle()
           .then(({ data }) => data as { porcentaje_minimo: number; dias_cierre: number } | null),
-        todas<ActivoEmb>((d, h) =>
-          admin
-            .from("inv_activos")
-            .select(ACTIVO_EMB)
-            .in("estado", ESTADOS_ELEGIBLES)
-            .is("contacto_id", null)
-            .is("puesto", null)
-            .order("etiqueta")
-            .range(d, h),
-        ),
+        alcanceTotal
+          ? todas<ActivoEmb>((d, h) =>
+              admin
+                .from("inv_activos")
+                .select(ACTIVO_EMB)
+                .in("estado", ESTADOS_ELEGIBLES)
+                .is("contacto_id", null)
+                .is("puesto", null)
+                .order("etiqueta")
+                .range(d, h),
+            )
+          : Promise.resolve([] as ActivoEmb[]),
+        admin
+          .from("venta_publicaciones")
+          .select("categoria")
+          .eq("origen", "articulo")
+          .not("categoria", "is", null)
+          .limit(1000)
+          .then(({ data }) => (data ?? []) as { categoria: string | null }[]),
+        admin
+          .from("companies")
+          .select("id, name")
+          .order("name")
+          .then(({ data }) => (data ?? []) as { id: string; name: string | null }[]),
+        // Every publication of a publisher, however old: their sales may come from one past the admin list's limit.
+        alcanceTotal
+          ? Promise.resolve(null)
+          : todas<{ id: string }>((d, h) => admin.from("venta_publicaciones").select("id").eq("publicado_por", user.id).range(d, h)).then(
+              (rows) => new Set(rows.map((r) => r.id)),
+            ),
       ])
-    : [[] as PublicacionRow[], [] as VentaRow[], [] as SorteoRow[], null, [] as ActivoEmb[]];
+    : [[] as PublicacionRow[], [] as VentaRow[], [] as SorteoRow[], null, [] as ActivoEmb[], [] as { categoria: string | null }[], [] as { id: string; name: string | null }[], null];
+  const ventasRows = misPubIds ? ventasTodas.filter((v) => misPubIds.has(v.publicacion_id)) : ventasTodas;
 
-  // My purchases (any state); TI already has every sale loaded.
-  const misVentasRows: VentaRow[] = esAdmin
+  // My purchases (any state); TI and approvers already have every sale loaded.
+  const misVentasRows: VentaRow[] = alcanceTotal
     ? ventasRows.filter(esMia)
     : (((
         await (yo
@@ -236,20 +279,25 @@ export async function cargarVenta(): Promise<DatosVenta | null> {
         ).order("created_at", { ascending: false })
       ).data ?? []) as unknown as VentaRow[]);
 
-  const publicacionesAdmin = esAdmin ? [...abiertasRows, ...otrasRows] : [];
+  const publicacionesAdmin = esAdmin ? [...abiertasPropias, ...otrasRows] : [];
 
-  // One batch of signed photo URLs for everything shown.
-  const activosVistos = [...abiertasRows, ...publicacionesAdmin].map((p) => p.inv_activos).concat(elegiblesRows);
-  const paths = [...new Set(activosVistos.map((a) => (a?.modelo_id ? fotoPath.get(a.modelo_id) : null)).filter((p): p is string => !!p))];
-  const fotoUrl = new Map<string, string>();
-  if (paths.length) {
-    const { data } = await admin.storage.from("inventario-modelos").createSignedUrls(paths, 3600);
-    for (const d of data ?? []) if (d.path && d.signedUrl) fotoUrl.set(d.path, d.signedUrl);
-  }
-  const foto = (a: ActivoEmb | null) => {
-    const p = a?.modelo_id ? fotoPath.get(a.modelo_id) : null;
-    return p ? (fotoUrl.get(p) ?? null) : null;
-  };
+  // One batch of photos (signed URLs) for every publication shown anywhere,
+  // and the models' photos for the eligible assets.
+  const pubsConFoto = new Map<string, string | null>();
+  for (const p of [...abiertasRows, ...publicacionesAdmin]) pubsConFoto.set(p.id, modeloFoto(p.inv_activos));
+  for (const v of [...ventasRows, ...misVentasRows]) if (!pubsConFoto.has(v.publicacion_id)) pubsConFoto.set(v.publicacion_id, modeloFoto(v.inv_activos));
+  const elegiblesPaths = [...new Set(elegiblesRows.map(modeloFoto).filter((p): p is string => !!p))];
+  const [fotos, fotoElegible] = await Promise.all([
+    fotosPublicaciones(admin, [...pubsConFoto].map(([id, modeloFotoPath]) => ({ id, modeloFotoPath }))),
+    (async () => {
+      const urls = new Map<string, string>();
+      if (!elegiblesPaths.length) return urls;
+      const { data } = await admin.storage.from("inventario-modelos").createSignedUrls(elegiblesPaths, 3600);
+      for (const d of data ?? []) if (d.path && d.signedUrl) urls.set(d.path, d.signedUrl);
+      return urls;
+    })(),
+  ]);
+  const fotosDe = (publicacionId: string) => fotos.get(publicacionId) ?? { urls: [], propias: [], delModelo: false };
   const cat = (a: ActivoEmb | null) => (a?.categoria_id ? categoria.get(a.categoria_id) : undefined);
   const costoDe = (a: ActivoEmb | null) => (a?.costo == null ? null : Number(a.costo));
   const librosDe = (a: ActivoEmb | null) =>
@@ -260,17 +308,23 @@ export async function cargarVenta(): Promise<DatosVenta | null> {
 
   const base = (p: PublicacionRow): Omit<PublicacionCatalogo, "miSolicitud"> => {
     const a = p.inv_activos;
+    const f = fotosDe(p.id);
+    const articulo = p.origen === "articulo";
     return {
       id: p.id,
       numero: p.numero,
+      origen: articulo ? "articulo" : "inventario",
       activoId: p.activo_id,
-      etiqueta: a?.etiqueta ?? "—",
-      nombre: a?.nombre ?? "Equipo",
-      modelo: a?.modelo ?? null,
-      categoria: cat(a)?.nombre ?? null,
-      icono: cat(a)?.icono ?? "otro",
-      anioCompra: a?.fecha_compra ? Number(a.fecha_compra.slice(0, 4)) : null,
-      fotoUrl: foto(a),
+      etiqueta: articulo ? null : (a?.etiqueta ?? "—"),
+      nombre: articulo ? p.titulo?.trim() || "Artículo" : (a?.nombre ?? "Equipo"),
+      modelo: articulo ? null : (a?.modelo ?? null),
+      categoria: articulo ? p.categoria?.trim() || null : (cat(a)?.nombre ?? null),
+      icono: articulo ? "otro" : (cat(a)?.icono ?? "otro"),
+      anioCompra: articulo ? p.anio : a?.fecha_compra ? Number(a.fecha_compra.slice(0, 4)) : null,
+      fotoUrl: f.urls[0] ?? null,
+      fotos: f.urls,
+      fotosDelModelo: f.delModelo,
+      ubicacion: articulo ? p.ubicacion?.trim() || null : null,
       condicion: p.condicion,
       nota: p.nota,
       precio: Number(p.precio),
@@ -291,12 +345,13 @@ export async function cargarVenta(): Promise<DatosVenta | null> {
     .flatMap((s) => {
       const p = abiertaPorId.get(s.publicacion_id);
       if (!p) return [];
+      const b = base(p);
       return [
         {
           solicitudId: s.id,
           publicacionId: p.id,
-          nombre: p.inv_activos?.nombre ?? "Equipo",
-          modelo: p.inv_activos?.modelo ?? null,
+          nombre: b.nombre,
+          modelo: b.modelo,
           precio: Number(p.precio),
           cuotas: s.cuotas,
           cierraEl: p.cierra_el,
@@ -305,10 +360,15 @@ export async function cargarVenta(): Promise<DatosVenta | null> {
       ];
     });
 
+  const nombreVenta = (v: VentaRow) =>
+    v.venta_publicaciones?.origen === "articulo" ? v.venta_publicaciones.titulo?.trim() || "Artículo" : (v.inv_activos?.nombre ?? "Equipo");
+
   const misCompras: MiCompra[] = misVentasRows.map((v) => ({
     ventaId: v.id,
     numero: v.numero,
-    nombre: v.inv_activos?.nombre ?? "Equipo",
+    origen: v.venta_publicaciones?.origen === "articulo" ? "articulo" : "inventario",
+    fotos: fotosDe(v.publicacion_id).urls,
+    nombre: nombreVenta(v),
     modelo: v.inv_activos?.modelo ?? null,
     precio: Number(v.precio),
     cuotas: v.cuotas,
@@ -322,7 +382,10 @@ export async function cargarVenta(): Promise<DatosVenta | null> {
 
   // ── Admin ──
   const ajustes = { porcentajeMinimo: ajustesRow?.porcentaje_minimo ?? 10, diasCierre: ajustesRow?.dias_cierre ?? 10 };
-  const nombresSorteo = await nombresUsuarios(admin, sorteosRows.map((s) => s.realizado_por ?? ""));
+  const nombres = await nombresUsuarios(admin, [
+    ...sorteosRows.map((s) => s.realizado_por ?? ""),
+    ...publicacionesAdmin.map((p) => p.publicado_por ?? ""),
+  ]);
 
   const solicitudesDe = new Map<string, SolicitudRow[]>();
   for (const s of solicitudesRows) solicitudesDe.set(s.publicacion_id, [...(solicitudesDe.get(s.publicacion_id) ?? []), s]);
@@ -353,7 +416,7 @@ export async function cargarVenta(): Promise<DatosVenta | null> {
             semilla: so.semilla,
             algoritmo: so.algoritmo,
             realizadoAt: so.realizado_at,
-            realizadoPor: so.realizado_por ? (nombresSorteo.get(so.realizado_por) ?? null) : null,
+            realizadoPor: so.realizado_por ? (nombres.get(so.realizado_por) ?? null) : null,
             participantes: so.participantes ?? [],
             ganadorSolicitudId: so.ganador_solicitud_id,
           }
@@ -361,6 +424,10 @@ export async function cargarVenta(): Promise<DatosVenta | null> {
       return {
         ...base(p),
         estado: p.estado,
+        publicadoPor: p.publicado_por ? (nombres.get(p.publicado_por) ?? null) : null,
+        esMia: p.publicado_por === user.id,
+        puedeGestionar: puedeGestionar(permisos, p.publicado_por, user.id),
+        fotosGestion: fotosDe(p.id).propias,
         costo: costoDe(p.inv_activos),
         valorLibros: librosDe(p.inv_activos),
         publicadoAt: p.created_at,
@@ -374,6 +441,7 @@ export async function cargarVenta(): Promise<DatosVenta | null> {
     const costo = costoDe(a);
     const valorLibros = librosDe(a);
     const precio = precioSugerido(costo, valorLibros, ajustes.porcentajeMinimo);
+    const path = modeloFoto(a);
     return {
       activoId: a.id,
       etiqueta: a.etiqueta,
@@ -382,7 +450,7 @@ export async function cargarVenta(): Promise<DatosVenta | null> {
       categoria: cat(a)?.nombre ?? null,
       icono: cat(a)?.icono ?? "otro",
       estado: a.estado,
-      fotoUrl: foto(a),
+      fotoUrl: path ? (fotoElegible.get(path) ?? null) : null,
       fechaCompra: a.fecha_compra,
       costo,
       valorLibros,
@@ -391,39 +459,60 @@ export async function cargarVenta(): Promise<DatosVenta | null> {
     };
   });
 
-  const aVentaResumen = (v: VentaRow): VentaResumen => ({
-    id: v.id,
-    numero: v.numero,
-    publicacionId: v.publicacion_id,
-    publicacionNumero: v.venta_publicaciones?.numero ?? "—",
-    activoId: v.activo_id,
-    etiqueta: v.inv_activos?.etiqueta ?? "—",
-    nombre: v.inv_activos?.nombre ?? "Equipo",
-    modelo: v.inv_activos?.modelo ?? null,
-    contactoId: v.contacto_id,
-    comprador: nombreDe(v.contacts),
-    departamento: v.contacts?.departments?.name ?? null,
-    precio: Number(v.precio),
-    cuotas: v.cuotas,
-    forma: v.forma,
-    estado: v.estado,
-    creadaAt: v.created_at,
-    aprobadaAt: v.aprobada_at,
-    entregadaAt: v.entregada_at,
-  });
+  const aVentaResumen = (v: VentaRow): VentaResumen => {
+    const articulo = v.venta_publicaciones?.origen === "articulo";
+    return {
+      id: v.id,
+      numero: v.numero,
+      publicacionId: v.publicacion_id,
+      publicacionNumero: v.venta_publicaciones?.numero ?? "—",
+      origen: articulo ? "articulo" : "inventario",
+      activoId: v.activo_id,
+      etiqueta: articulo ? null : (v.inv_activos?.etiqueta ?? "—"),
+      nombre: nombreVenta(v),
+      modelo: articulo ? null : (v.inv_activos?.modelo ?? null),
+      contactoId: v.contacto_id,
+      comprador: nombreDe(v.contacts),
+      departamento: v.contacts?.departments?.name ?? null,
+      precio: Number(v.precio),
+      cuotas: v.cuotas,
+      forma: v.forma,
+      estado: v.estado,
+      creadaAt: v.created_at,
+      aprobadaAt: v.aprobada_at,
+      entregadaAt: v.entregada_at,
+      fotos: fotosDe(v.publicacion_id).urls,
+    };
+  };
 
+  // KPIs over what the viewer can see (a publisher: their own).
   const anio = hoyRD().slice(0, 4);
   const vendidas = ventasRows.filter((v) => (v.estado === "entregada" || v.estado === "en_descuento") && v.entregada_at && anioRD(v.entregada_at) === anio);
-  const abiertasIds = new Set(abiertasRows.map((p) => p.id));
+  const abiertasIds = new Set(abiertasPropias.map((p) => p.id));
   const kpis: KpisVenta = {
-    publicados: abiertasRows.length,
+    publicados: abiertasPropias.length,
     solicitudes: activas.filter((s) => abiertasIds.has(s.publicacion_id)).length,
     porAprobar: ventasRows.filter((v) => v.estado === "por_aprobar").length,
     vendidosAnio: vendidas.length,
     recuperadoAnio: vendidas.reduce((t, v) => t + Number(v.precio), 0),
   };
 
-  datos.admin = { publicaciones, elegibles, ventas: ventasRows.map(aVentaResumen), kpis, ajustes };
+  // Suggestions for an article's category: what articles already used, plus the inventory's categories.
+  const sugeridas = new Map<string, string>();
+  for (const c of [...categoriasRows.map((r) => r.categoria ?? ""), ...[...categoria.values()].map((c) => c.nombre)]) {
+    const t = c.trim();
+    if (t && !sugeridas.has(t.toLowerCase())) sugeridas.set(t.toLowerCase(), t);
+  }
+
+  datos.admin = {
+    publicaciones,
+    elegibles,
+    ventas: ventasRows.map(aVentaResumen),
+    kpis,
+    ajustes,
+    categorias: [...sugeridas.values()].sort((a, b) => a.localeCompare(b, "es")),
+    empresas: empresasRows.flatMap((e) => (e.name?.trim() ? [{ id: e.id, nombre: e.name.trim() }] : [])),
+  };
   return datos;
 }
 
@@ -438,14 +527,6 @@ export interface PublicarItem {
   /** YYYY-MM-DD, today or later */
   cierraEl: string;
 }
-
-const fechaValida = (s: string) => {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
-  const d = new Date(`${s}T00:00:00Z`);
-  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
-};
-
-const cuotasValidas = (n: number, max = CUOTAS_MAX_LIMITE) => Number.isInteger(n) && n >= 1 && n <= max;
 
 /** TI publishes one or more eligible assets; each becomes "Publicado en venta". */
 export async function publicarActivos(items: PublicarItem[]): Promise<Resultado & { publicados?: number }> {
@@ -555,13 +636,25 @@ export async function solicitarCompra(publicacionId: string, cuotas: number, ace
 
   const { data: p } = await admin
     .from("venta_publicaciones")
-    .select("id, numero, activo_id, precio, cuotas_max, cierra_el, estado, inv_activos!activo_id(nombre, modelo)")
+    .select("id, numero, origen, titulo, publicado_por, activo_id, precio, cuotas_max, cierra_el, estado, inv_activos!activo_id(nombre, modelo)")
     .eq("id", publicacionId)
     .maybeSingle();
   const pub = p as unknown as
-    | { id: string; numero: string; activo_id: string; precio: number | string; cuotas_max: number; cierra_el: string; estado: string; inv_activos: { nombre: string; modelo: string | null } | null }
+    | {
+        id: string;
+        numero: string;
+        origen: OrigenVenta;
+        titulo: string | null;
+        publicado_por: string | null;
+        activo_id: string | null;
+        precio: number | string;
+        cuotas_max: number;
+        cierra_el: string;
+        estado: string;
+        inv_activos: { nombre: string; modelo: string | null } | null;
+      }
     | null;
-  if (!pub || pub.estado !== "abierta") return { error: "Este equipo ya no está disponible." };
+  if (!pub || pub.estado !== "abierta") return { error: pub?.origen === "articulo" ? "Este artículo ya no está disponible." : "Este equipo ya no está disponible." };
   if (pub.cierra_el < hoyRD()) return { error: "Las solicitudes para este equipo ya cerraron." };
   if (!cuotasValidas(cuotas, pub.cuotas_max)) return { error: `Elige entre 1 y ${pub.cuotas_max} cuotas.` };
 
@@ -594,7 +687,7 @@ export async function solicitarCompra(publicacionId: string, cuotas: number, ace
     return { error: error?.message ?? "No se pudo enviar la solicitud." };
   }
 
-  const equipo = nombreEquipo(pub.inv_activos);
+  const equipo = nombrePublicacion(pub);
   const precio = Number(pub.precio);
   await eventoVenta(admin, user.id, [{ publicacionId: pub.id, tipo: "solicitud", detalle: `${yo.nombre} · ${textoCuotas(cuotas)}` }]);
   await avisar(admin, [user.id], {
@@ -606,13 +699,16 @@ export async function solicitarCompra(publicacionId: string, cuotas: number, ace
       titulo: "Recibimos tu solicitud",
       parrafos: [
         `Hola, ${yo.nombre}. Recibimos tu solicitud para comprar ${equipo} (${pub.numero}) por ${formatoRD(precio)}, a pagar en ${textoCuotas(cuotas)} por descuento de nómina.`,
-        `Las solicitudes cierran el ${pub.cierra_el}. Después, el Departamento de Tecnología adjudicará el equipo y te avisaremos el resultado. Puedes retirar tu solicitud mientras la publicación esté abierta.`,
+        `Las solicitudes cierran el ${pub.cierra_el}. Después se adjudicará ${pub.origen === "articulo" ? "el artículo" : "el equipo"} y te avisaremos el resultado. Puedes retirar tu solicitud mientras la publicación esté abierta.`,
       ],
       cta: "Ver mis compras",
     },
   });
-  const ti = (await usuariosConPermiso(admin, "can_edit").catch(() => [])).map((u) => u.id).filter((id) => id !== user.id);
-  await avisar(admin, ti, {
+  // TI and whoever published it (a publisher manages their own articles).
+  const gestores = [...(await usuariosConPermiso(admin, "can_edit").catch(() => [])).map((u) => u.id), pub.publicado_por ?? ""].filter(
+    (id) => id && id !== user.id,
+  );
+  await avisar(admin, gestores, {
     titulo: `Nueva solicitud · ${equipo}`,
     cuerpo: `${yo.nombre} · ${textoCuotas(cuotas)} · ${pub.numero}`,
     ruta: `/venta-activos?tab=solicitudes&publicacion=${pub.id}`,
@@ -652,15 +748,19 @@ export async function retirarSolicitud(solicitudId: string): Promise<Resultado> 
 // ── TI: manage an open publication ─────────────────────────────────────────
 
 async function publicacionAbierta(admin: Admin, id: string) {
+  if (typeof id !== "string" || !id) return null;
   const { data } = await admin
     .from("venta_publicaciones")
-    .select("id, numero, activo_id, precio, cuotas_max, cierra_el, estado, inv_activos!activo_id(etiqueta, nombre, modelo)")
+    .select("id, numero, origen, titulo, publicado_por, activo_id, precio, cuotas_max, cierra_el, estado, inv_activos!activo_id(etiqueta, nombre, modelo)")
     .eq("id", id)
     .maybeSingle();
   return data as unknown as {
     id: string;
     numero: string;
-    activo_id: string;
+    origen: OrigenVenta;
+    titulo: string | null;
+    publicado_por: string | null;
+    activo_id: string | null;
     precio: number | string;
     cuotas_max: number;
     cierra_el: string;
@@ -672,10 +772,11 @@ async function publicacionAbierta(admin: Admin, id: string) {
 /** TI changes an open publication's maximum installments; requests above it come down and their people are told. */
 export async function cambiarCuotasMax(publicacionId: string, cuotasMax: number): Promise<Resultado & { ajustadas?: number }> {
   const { user, permisos } = await sesion();
-  if (!user || !permisos.gestionar) return { error: SIN_PERMISO };
+  if (!user || (!permisos.gestionar && !permisos.publicar)) return { error: SIN_PERMISO };
   if (!cuotasValidas(cuotasMax)) return { error: `Las cuotas máximas deben estar entre 1 y ${CUOTAS_MAX_LIMITE}.` };
   const admin = createAdminClient();
   const pub = await publicacionAbierta(admin, publicacionId);
+  if (pub && !puedeGestionar(permisos, pub.publicado_por, user.id)) return { error: SIN_PERMISO };
   if (!pub || pub.estado !== "abierta") return { error: "Esta publicación ya no está abierta." };
 
   const { data: hecho } = await admin
@@ -708,7 +809,7 @@ export async function cambiarCuotasMax(publicacionId: string, cuotasMax: number)
     },
   ]);
   if (avisados.length) {
-    const equipo = nombreEquipo(pub.inv_activos);
+    const equipo = nombrePublicacion(pub);
     const texto = `${equipo}: ahora se puede pagar en hasta ${textoCuotas(cuotasMax)}; tu solicitud quedó en ${textoCuotas(cuotasMax)}.`;
     await avisar(admin, avisados, {
       titulo: "Cambiaron las cuotas de tu solicitud",
@@ -792,14 +893,17 @@ async function otorgar(
   const perdedores = ((otras ?? []) as { app_user_id: string }[]).map((o) => o.app_user_id);
 
   const comprador = nombreDe(ganadora.contacts);
-  const equipo = nombreEquipo(pub.inv_activos);
+  const equipo = nombrePublicacion(pub);
+  const cosa = pub.origen === "articulo" ? "artículo" : "equipo";
   const precio = Number(pub.precio);
   const como = ctx.forma === "sorteo" ? "por sorteo" : "por adjudicación";
   await Promise.all([
     eventoVenta(admin, ctx.appUserId, [
       { publicacionId: pub.id, ventaId: venta.id, tipo: ctx.forma === "sorteo" ? "sorteo" : "adjudicada", detalle: `${venta.numero} · ${comprador} · ${como}` },
     ]),
-    eventoInventario(admin, ctx.appUserId, pub.activo_id, `Adjudicado a ${comprador} ${como} · ${venta.numero} · pendiente de aprobación`),
+    pub.activo_id
+      ? eventoInventario(admin, ctx.appUserId, pub.activo_id, `Adjudicado a ${comprador} ${como} · ${venta.numero} · pendiente de aprobación`)
+      : Promise.resolve(),
   ]);
 
   await avisar(admin, [ganadora.app_user_id], {
@@ -810,20 +914,20 @@ async function otorgar(
       asunto: `¡Te adjudicaron ${equipo}!`,
       titulo: `¡Te adjudicaron ${equipo}!`,
       parrafos: [
-        `Hola, ${comprador}. El equipo ${equipo} (${pub.numero}) se te adjudicó ${como}: venta ${venta.numero} por ${formatoRD(precio)} en ${textoCuotas(ganadora.cuotas)} por descuento de nómina.`,
-        "La venta está pendiente de aprobación. Te avisaremos cuando se apruebe y el equipo esté listo para retirar.",
+        `Hola, ${comprador}. El ${cosa} ${equipo} (${pub.numero}) se te adjudicó ${como}: venta ${venta.numero} por ${formatoRD(precio)} en ${textoCuotas(ganadora.cuotas)} por descuento de nómina.`,
+        `La venta está pendiente de aprobación. Te avisaremos cuando se apruebe y el ${cosa} esté listo para retirar.`,
       ],
       cta: "Ver mis compras",
     },
   });
   await avisar(admin, perdedores, {
     titulo: `${equipo} se adjudicó a otra persona`,
-    cuerpo: "Gracias por tu interés. Revisa el catálogo para otros equipos.",
+    cuerpo: "Gracias por tu interés. Revisa el catálogo para otras opciones.",
     ruta: "/venta-activos",
     email: {
       asunto: `${equipo} se adjudicó a otra persona`,
       titulo: `${equipo} se adjudicó a otra persona`,
-      parrafos: [`El equipo ${equipo} (${pub.numero}) que solicitaste se adjudicó a otra persona ${como}.`, "Gracias por tu interés. Revisa el catálogo: hay otros equipos disponibles."],
+      parrafos: [`El ${cosa} ${equipo} (${pub.numero}) que solicitaste se adjudicó a otra persona ${como}.`, "Gracias por tu interés. Revisa el catálogo: hay otras opciones disponibles."],
       cta: "Ver el catálogo",
     },
   });
@@ -852,9 +956,10 @@ async function reclamar(admin: Admin, publicacionId: string): Promise<boolean> {
 /** TI awards an open publication to one of its active requests → a sale pending approval. */
 export async function adjudicar(publicacionId: string, solicitudId: string): Promise<Resultado & { ventaId?: string }> {
   const { user, permisos } = await sesion();
-  if (!user || !permisos.gestionar) return { error: SIN_PERMISO };
+  if (!user || (!permisos.gestionar && !permisos.publicar)) return { error: SIN_PERMISO };
   const admin = createAdminClient();
   const pub = await publicacionAbierta(admin, publicacionId);
+  if (pub && !puedeGestionar(permisos, pub.publicado_por, user.id)) return { error: SIN_PERMISO };
   if (!pub || pub.estado !== "abierta") return { error: "Esta publicación ya no está abierta." };
   const { data: s } = await admin.from("venta_solicitudes").select("id, publicacion_id, estado").eq("id", solicitudId).maybeSingle();
   if (!s || s.publicacion_id !== pub.id || s.estado !== "activa") return { error: "Esa solicitud ya no está activa. Recarga la página." };
@@ -868,9 +973,10 @@ export async function adjudicar(publicacionId: string, solicitudId: string): Pro
 /** TI raffles among the active requests (auditable: seed, date, ordered participants are stored). */
 export async function sortear(publicacionId: string): Promise<Resultado & { ventaId?: string; ganador?: string }> {
   const { user, permisos } = await sesion();
-  if (!user || !permisos.gestionar) return { error: SIN_PERMISO };
+  if (!user || (!permisos.gestionar && !permisos.publicar)) return { error: SIN_PERMISO };
   const admin = createAdminClient();
   const pub = await publicacionAbierta(admin, publicacionId);
+  if (pub && !puedeGestionar(permisos, pub.publicado_por, user.id)) return { error: SIN_PERMISO };
   if (!pub || pub.estado !== "abierta") return { error: "Esta publicación ya no está abierta." };
 
   const { data: sols } = await admin
@@ -912,12 +1018,13 @@ export async function sortear(publicacionId: string): Promise<Resultado & { vent
   return { ventaId: r.ventaId, ganador: r.ganador ?? ganador.nombre };
 }
 
-/** TI withdraws an open publication: the asset goes back to Archivado and requests end. */
+/** TI (or the article's publisher) withdraws an open publication: equipment goes back to Archivado, an article just closes; requests end. */
 export async function retirarPublicacion(publicacionId: string): Promise<Resultado> {
   const { user, permisos } = await sesion();
-  if (!user || !permisos.gestionar) return { error: SIN_PERMISO };
+  if (!user || (!permisos.gestionar && !permisos.publicar)) return { error: SIN_PERMISO };
   const admin = createAdminClient();
   const pub = await publicacionAbierta(admin, publicacionId);
+  if (pub && !puedeGestionar(permisos, pub.publicado_por, user.id)) return { error: SIN_PERMISO };
   if (!pub || pub.estado !== "abierta") return { error: "Esta publicación ya no está abierta." };
 
   const ahora = new Date().toISOString();
@@ -929,7 +1036,7 @@ export async function retirarPublicacion(publicacionId: string): Promise<Resulta
     .select("id");
   if (!hecho?.length) return { error: "Esta publicación ya no está abierta." };
 
-  await admin.from("inv_activos").update({ estado: "archivado", updated_at: ahora }).eq("id", pub.activo_id).eq("estado", "publicado");
+  if (pub.activo_id) await admin.from("inv_activos").update({ estado: "archivado", updated_at: ahora }).eq("id", pub.activo_id).eq("estado", "publicado");
   const { data: cerradas } = await admin
     .from("venta_solicitudes")
     .update({ estado: "no_adjudicada", updated_at: ahora })
@@ -942,18 +1049,18 @@ export async function retirarPublicacion(publicacionId: string): Promise<Resulta
     eventoVenta(admin, user.id, [
       { publicacionId: pub.id, tipo: "retirada", detalle: `${pub.numero} retirada${afectados.length ? ` · ${afectados.length} solicitud(es) cerrada(s)` : ""}` },
     ]),
-    eventoInventario(admin, user.id, pub.activo_id, `Retirado de la venta · ${pub.numero} · vuelve a Archivado`),
+    pub.activo_id ? eventoInventario(admin, user.id, pub.activo_id, `Retirado de la venta · ${pub.numero} · vuelve a Archivado`) : Promise.resolve(),
   ]);
   if (afectados.length) {
-    const equipo = nombreEquipo(pub.inv_activos);
+    const equipo = nombrePublicacion(pub);
     await avisar(admin, afectados, {
       titulo: `${equipo} ya no está a la venta`,
-      cuerpo: "El Departamento de Tecnología retiró la publicación; tu solicitud quedó cerrada.",
+      cuerpo: "Se retiró la publicación; tu solicitud quedó cerrada.",
       ruta: "/venta-activos",
       email: {
         asunto: `${equipo} ya no está a la venta`,
         titulo: `${equipo} ya no está a la venta`,
-        parrafos: [`El Departamento de Tecnología retiró la publicación ${pub.numero} de ${equipo}, así que tu solicitud quedó cerrada.`, "Gracias por tu interés. Revisa el catálogo: hay otros equipos disponibles."],
+        parrafos: [`Se retiró la publicación ${pub.numero} de ${equipo}, así que tu solicitud quedó cerrada.`, "Gracias por tu interés. Revisa el catálogo: hay otras opciones disponibles."],
         cta: "Ver el catálogo",
       },
     });
