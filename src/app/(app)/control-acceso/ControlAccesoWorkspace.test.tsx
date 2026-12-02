@@ -21,9 +21,34 @@ const filas = () => screen.getAllByRole("row").slice(1);
 
 // Cold first renders (dialogs, Testing Library) can pass 5 s when the whole suite runs in parallel.
 describe("ControlAccesoWorkspace", { timeout: 15_000 }, () => {
+  it("opens on what needs attention only; the whole list is one click away", () => {
+    const datos = datosPrueba({
+      historial: [
+        { id: "h1", tipo: "puertas", estado: "aplicado", error: null, intentos: 1, motivo: null, creadoPor: "Laura", createdAt: "2026-12-02T14:00:00Z", aplicadoAt: "2026-12-02T14:01:00Z", tarjeta: 9001, personaId: 102, nombre: "CONTRATISTA LIMPIEZA", agregar: [], quitar: [23] },
+      ],
+    });
+    datos.personas[1] = personaPrueba({ id: 101, nombre: "PEDRO GOMEZ", tarjeta: 5512345, cambioPendiente: { id: "x", tipo: "puertas", estado: "pendiente", error: null, createdAt: "2026-12-02T15:00:00Z", agregar: [], quitar: [24] } });
+    render(<ControlAccesoWorkspace datos={datos} tabInicial="tarjetas" personaInicial={null} />);
+    const atencion = screen.getByRole("region", { name: /Requieren atención/ });
+    expect(within(atencion).getByText("PEDRO GOMEZ")).toBeInTheDocument();
+    const recientes = screen.getByRole("region", { name: /Cambios recientes/ });
+    expect(within(recientes).getByText("CONTRATISTA LIMPIEZA")).toBeInTheDocument();
+    // ANA DIAZ is neither pending nor recent: not on the first screen.
+    expect(screen.queryByText("ANA DIAZ")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Ver todas/ }));
+    expect(filas()).toHaveLength(3);
+  });
+
+  it("says everything is up to date when nothing waits", () => {
+    render(<ControlAccesoWorkspace datos={datosPrueba()} tabInicial="tarjetas" personaInicial={null} />);
+    expect(screen.getByText(/Todo al día/)).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
   it("lists the cards and searches by card number or name (accents aside)", () => {
     render(<ControlAccesoWorkspace datos={datosPrueba()} tabInicial="tarjetas" personaInicial={null} />);
     expect(screen.getByRole("heading", { name: "Control de acceso" })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("combobox", { name: "Filtro" }), { target: { value: "todas" } });
     expect(filas()).toHaveLength(3);
 
     fireEvent.change(screen.getByRole("searchbox", { name: "Buscar tarjetas" }), { target: { value: "5512" } });

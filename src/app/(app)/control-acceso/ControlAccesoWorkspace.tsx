@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Plus, Search, UserX } from "lucide-react";
+import { AlertTriangle, CheckCircle2, History, List, Plus, Search, UserX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { normalizarNombre } from "@/lib/controlAcceso/reglas";
@@ -15,11 +15,14 @@ import { PuertasTab } from "./PuertasTab";
 import { ChipsPuertas, InsigniaCambio, RetirarAccesosDialog, nombreGrupo } from "./piezas";
 
 export type PestanaAcceso = "tarjetas" | "puertas" | "historial";
-type Filtro = "" | "sin_vincular" | "pendientes";
+/** "" = the first screen (only what needs attention now); "todas" = the whole list. */
+type Filtro = "" | "todas" | "sin_vincular" | "pendientes";
 
 const POR_PAGINA = 60;
 /** While something waits for the agent, reload every 15 s so the result shows up. */
 const REFRESCO_MS = 15_000;
+/** People touched lately, shown on the first screen. */
+const RECIENTES = 8;
 
 /** Keeps the address bar in step so a reload (or a shared link) opens the same thing. */
 function ponerEnUrl(cambios: Record<string, string | null>) {
@@ -83,13 +86,32 @@ export function ControlAccesoWorkspace({ datos, tabInicial, personaInicial }: { 
     () =>
       personas.filter((p) => {
         if (filtro === "sin_vincular" && p.contacto) return false;
-        if (filtro === "pendientes" && !p.cambioPendiente) return false;
+        if (filtro === "pendientes" && !p.cambioPendiente && !p.ultimoError) return false;
         return coincide(p.tarjeta, p.nombre, p.contacto?.nombre, p.grupo);
       }),
     [personas, filtro, coincide],
   );
   const nuevasVisibles = filtro === "sin_vincular" ? [] : nuevas.filter((n) => coincide(n.tarjeta, n.nombre));
   const persona = personaId !== null ? (porId.get(personaId) ?? null) : null;
+
+  // First screen (user 2026-12-02: "solo quiero ver los que necesito ver
+  // ahora"): no search and no filter -> only what needs attention plus the
+  // people touched lately; the full list is one click away.
+  const enInicio = q.trim() === "" && filtro === "";
+  const atencion = useMemo(() => personas.filter((p) => p.cambioPendiente || p.ultimoError), [personas]);
+  const conError = atencion.filter((p) => !p.cambioPendiente).length;
+  const recientes = useMemo(() => {
+    const vistos = new Set(atencion.map((p) => p.id));
+    const out: PersonaAcceso[] = [];
+    for (const h of [...datos.historial].sort((a, b) => b.createdAt.localeCompare(a.createdAt))) {
+      if (out.length >= RECIENTES) break;
+      const p = h.personaId !== null ? porId.get(h.personaId) : undefined;
+      if (!p || vistos.has(p.id)) continue;
+      vistos.add(p.id);
+      out.push(p);
+    }
+    return out;
+  }, [datos.historial, porId, atencion]);
 
   function cambiarTab(t: PestanaAcceso) {
     setTab(t);
@@ -200,8 +222,8 @@ export function ControlAccesoWorkspace({ datos, tabInicial, personaInicial }: { 
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-2">
-            <label className="relative min-w-60 flex-1 sm:max-w-sm">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+            <label className="relative min-w-60 flex-1 sm:max-w-md">
+              <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
               <input
                 type="search"
                 value={q}
@@ -209,9 +231,9 @@ export function ControlAccesoWorkspace({ datos, tabInicial, personaInicial }: { 
                   setQ(e.target.value);
                   setLimite(POR_PAGINA);
                 }}
-                placeholder="Buscar por tarjeta o nombre…"
+                placeholder="Busca una tarjeta o una persona…"
                 aria-label="Buscar tarjetas"
-                className="h-9 w-full rounded-lg border border-input bg-background pr-3 pl-8 text-sm"
+                className="h-10 w-full rounded-lg border border-input bg-background pr-3 pl-9 text-sm"
               />
             </label>
             <select
@@ -221,63 +243,74 @@ export function ControlAccesoWorkspace({ datos, tabInicial, personaInicial }: { 
                 setFiltro(e.target.value as Filtro);
                 setLimite(POR_PAGINA);
               }}
-              className="h-9 rounded-lg border border-input bg-background px-2 text-sm"
+              className="h-10 rounded-lg border border-input bg-background px-2 text-sm"
             >
-              <option value="">Todas las tarjetas</option>
+              <option value="">Lo de ahora</option>
+              <option value="todas">Todas las tarjetas ({personas.length})</option>
               <option value="sin_vincular">Sin vincular a la Agenda ({sinVincular})</option>
-              <option value="pendientes">Con cambios pendientes ({conPendientes})</option>
+              <option value="pendientes">Pendientes o con error ({conPendientes + conError})</option>
             </select>
-            <span className="ml-auto text-xs text-muted-foreground">
-              {visibles.length + nuevasVisibles.length} {visibles.length + nuevasVisibles.length === 1 ? "tarjeta" : "tarjetas"}
-            </span>
+            {!enInicio && (
+              <span className="ml-auto text-xs text-muted-foreground">
+                {visibles.length + nuevasVisibles.length} {visibles.length + nuevasVisibles.length === 1 ? "tarjeta" : "tarjetas"}
+              </span>
+            )}
           </div>
 
-          <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
-            <table className="w-full min-w-[760px] text-sm">
-              <thead className="bg-muted/60 text-left text-xs text-muted-foreground">
-                <tr>
-                  <th className="px-3 py-2 font-medium">Tarjeta</th>
-                  <th className="px-3 py-2 font-medium">Persona</th>
-                  <th className="px-3 py-2 font-medium">Grupo</th>
-                  <th className="px-3 py-2 font-medium">Puertas</th>
-                  <th className="px-3 py-2 font-medium">Estado</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y">
-                {nuevasVisibles.map((n) => (
-                  <tr key={n.cambioId} className="bg-[#04B1AF]/4">
-                    <td className="px-3 py-2 font-medium tabular-nums">{n.tarjeta}</td>
-                    <td className="px-3 py-2">
-                      <span className="block font-medium">{n.nombre}</span>
-                      <span className="block text-xs text-muted-foreground">Tarjeta nueva, aún no está en N3000</span>
-                    </td>
-                    <td className="px-3 py-2 text-xs">{nombreGrupo(datos.grupos.find((g) => g.id === n.grupoId)?.nombre ?? null) || "—"}</td>
-                    <td className="px-3 py-2">
-                      <ChipsPuertas permisos={n.agregar} nombrePuerta={nombrePuerta} />
-                    </td>
-                    <td className="px-3 py-2">
-                      <InsigniaCambio estado={n.estado} />
-                    </td>
-                  </tr>
-                ))}
-                {visibles.length === 0 && nuevasVisibles.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="px-3 py-12 text-center text-muted-foreground">
-                      {personas.length === 0 ? "Todavía no hay tarjetas: llegan con la primera lectura del agente." : "Ninguna tarjeta coincide con la búsqueda."}
-                    </td>
-                  </tr>
-                ) : (
-                  visibles.slice(0, limite).map((p) => <FilaPersona key={p.id} persona={p} nombrePuerta={nombrePuerta} onAbrir={() => abrirPersona(p.id)} />)
-                )}
-              </tbody>
-            </table>
-          </div>
-          {visibles.length > limite && (
-            <div className="flex justify-center">
-              <Button variant="outline" size="sm" onClick={() => setLimite((l) => l + POR_PAGINA * 2)}>
-                Mostrar más ({visibles.length - limite} restantes)
-              </Button>
+          {enInicio ? (
+            <div className="space-y-5">
+              {nuevas.length + atencion.length > 0 ? (
+                <section aria-labelledby="acc-atencion" className="space-y-2">
+                  <h2 id="acc-atencion" className="flex items-center gap-2 text-sm font-semibold">
+                    <AlertTriangle className="size-4 text-amber-600" aria-hidden />
+                    Requieren atención
+                    <span className="font-normal text-muted-foreground">· en cola o con error</span>
+                  </h2>
+                  <TablaTarjetas personas={atencion} nuevas={nuevas} grupos={datos.grupos} nombrePuerta={nombrePuerta} onAbrir={abrirPersona} vacio="" />
+                </section>
+              ) : (
+                <p className="flex items-center gap-2 rounded-xl border bg-card px-4 py-3 text-sm text-muted-foreground shadow-sm">
+                  <CheckCircle2 className="size-4 text-emerald-600" aria-hidden />
+                  Todo al día: no hay cambios en cola ni con error.
+                </p>
+              )}
+              {recientes.length > 0 && (
+                <section aria-labelledby="acc-recientes" className="space-y-2">
+                  <h2 id="acc-recientes" className="flex items-center gap-2 text-sm font-semibold">
+                    <History className="size-4 text-muted-foreground" aria-hidden />
+                    Cambios recientes
+                  </h2>
+                  <TablaTarjetas personas={recientes} nuevas={[]} grupos={datos.grupos} nombrePuerta={nombrePuerta} onAbrir={abrirPersona} vacio="" />
+                </section>
+              )}
+              <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-dashed px-4 py-4 text-sm text-muted-foreground">
+                <span>
+                  Para ver a alguien, búscalo por tarjeta o nombre. Hay {personas.length} {personas.length === 1 ? "tarjeta" : "tarjetas"} en total.
+                </span>
+                <Button variant="outline" size="sm" className="gap-1.5" onClick={() => setFiltro("todas")}>
+                  <List className="size-4" aria-hidden />
+                  Ver todas
+                </Button>
+              </div>
             </div>
+          ) : (
+            <>
+              <TablaTarjetas
+                personas={visibles.slice(0, limite)}
+                nuevas={nuevasVisibles}
+                grupos={datos.grupos}
+                nombrePuerta={nombrePuerta}
+                onAbrir={abrirPersona}
+                vacio={personas.length === 0 ? "Todavía no hay tarjetas: llegan con la primera lectura del agente." : "Ninguna tarjeta coincide con la búsqueda."}
+              />
+              {visibles.length > limite && (
+                <div className="flex justify-center">
+                  <Button variant="outline" size="sm" onClick={() => setLimite((l) => l + POR_PAGINA * 2)}>
+                    Mostrar más ({visibles.length - limite} restantes)
+                  </Button>
+                </div>
+              )}
+            </>
           )}
         </>
       )}
@@ -304,6 +337,65 @@ export function ControlAccesoWorkspace({ datos, tabInicial, personaInicial }: { 
           onCerrar={() => setRetirar(null)}
         />
       )}
+    </div>
+  );
+}
+
+function TablaTarjetas({
+  personas,
+  nuevas,
+  grupos,
+  nombrePuerta,
+  onAbrir,
+  vacio,
+}: {
+  personas: PersonaAcceso[];
+  nuevas: DatosControlAcceso["nuevas"];
+  grupos: DatosControlAcceso["grupos"];
+  nombrePuerta: (id: number) => string;
+  onAbrir: (id: number) => void;
+  vacio: string;
+}) {
+  return (
+    <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
+      <table className="w-full min-w-[760px] text-sm">
+        <thead className="bg-muted/60 text-left text-xs text-muted-foreground">
+          <tr>
+            <th className="px-3 py-2 font-medium">Tarjeta</th>
+            <th className="px-3 py-2 font-medium">Persona</th>
+            <th className="px-3 py-2 font-medium">Grupo</th>
+            <th className="px-3 py-2 font-medium">Puertas</th>
+            <th className="px-3 py-2 font-medium">Estado</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y">
+          {nuevas.map((n) => (
+            <tr key={n.cambioId} className="bg-[#04B1AF]/4">
+              <td className="px-3 py-2 font-medium tabular-nums">{n.tarjeta}</td>
+              <td className="px-3 py-2">
+                <span className="block font-medium">{n.nombre}</span>
+                <span className="block text-xs text-muted-foreground">Tarjeta nueva, aún no está en N3000</span>
+              </td>
+              <td className="px-3 py-2 text-xs">{nombreGrupo(grupos.find((g) => g.id === n.grupoId)?.nombre ?? null) || "—"}</td>
+              <td className="px-3 py-2">
+                <ChipsPuertas permisos={n.agregar} nombrePuerta={nombrePuerta} />
+              </td>
+              <td className="px-3 py-2">
+                <InsigniaCambio estado={n.estado} />
+              </td>
+            </tr>
+          ))}
+          {personas.length === 0 && nuevas.length === 0 ? (
+            <tr>
+              <td colSpan={5} className="px-3 py-12 text-center text-muted-foreground">
+                {vacio}
+              </td>
+            </tr>
+          ) : (
+            personas.map((p) => <FilaPersona key={p.id} persona={p} nombrePuerta={nombrePuerta} onAbrir={() => onAbrir(p.id)} />)
+          )}
+        </tbody>
+      </table>
     </div>
   );
 }
