@@ -17,7 +17,7 @@ export async function GET(request: Request) {
   const hoy = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Santo_Domingo" }).format(new Date());
   const { data: filas, error } = await admin
     .from("venta_publicaciones")
-    .select("id, numero, origen, titulo, cierra_el, inv_activos!activo_id(etiqueta, nombre, modelo)")
+    .select("id, numero, origen, titulo, cierra_el, publicado_por, inv_activos!activo_id(etiqueta, nombre, modelo)")
     .eq("estado", "abierta")
     .lte("cierra_el", hoy)
     .is("cierre_avisado_at", null)
@@ -29,6 +29,7 @@ export async function GET(request: Request) {
     origen: string;
     titulo: string | null;
     cierra_el: string;
+    publicado_por: string | null;
     inv_activos: { etiqueta: string; nombre: string; modelo: string | null } | null;
   }[];
   if (pubs.length === 0) return NextResponse.json({ enviados: 0 });
@@ -51,10 +52,17 @@ export async function GET(request: Request) {
     ? await admin.from("app_users").select("email").in("role_profile_id", perfilIds).eq("status", "active")
     : { data: [] };
   const para = ((usuarios ?? []) as { email: string | null }[]).map((u) => u.email ?? "").filter(Boolean);
-  // Nobody to tell yet: keep them unmarked so the notice goes out once someone can act.
-  if (para.length === 0) return NextResponse.json({ enviados: 0, publicaciones: pubs.length });
 
-  const lineas = pubs.map((p) => {
+  // Whoever published an article (Fase C) manages it too: they get their own
+  // publications (user, 2026-12-01), unless they already get TI's email.
+  const publicadores = [...new Set(pubs.map((p) => p.publicado_por).filter((x): x is string => !!x))];
+  const { data: pubUsers } = publicadores.length
+    ? await admin.from("app_users").select("id, email").in("id", publicadores).eq("status", "active")
+    : { data: [] };
+  const emailPublicador = new Map(((pubUsers ?? []) as { id: string; email: string | null }[]).map((u) => [u.id, u.email ?? ""]));
+  const paraTi = new Set(para.map((e) => e.toLowerCase()));
+
+  const linea = (p: (typeof pubs)[number]) => {
     const a = p.inv_activos;
     // A free article (Fase C) has no asset: its title names it.
     const equipo =
@@ -67,30 +75,42 @@ export async function GET(request: Request) {
           : "Equipo";
     const n = interesados.get(p.id) ?? 0;
     return `${p.numero} · ${equipo}${a ? ` (${a.etiqueta})` : ""} · cerró el ${p.cierra_el} · ${n} ${n === 1 ? "interesado" : "interesados"}`;
-  });
+  };
 
-  try {
-    await sendVentaEmail({
-      to: para,
-      asunto: `Publicaciones en fecha de cierre (${pubs.length})`,
-      titulo: "Llegaron a la fecha de cierre",
-      parrafos: [
-        "Llegaron a la fecha de cierre:",
-        ...lineas,
-        "Adjudica o sortea las que tienen interesados, o retira las que no.",
-      ],
-      ctaTexto: "Abrir Venta de activos",
-      url: `${await getSiteUrl()}/venta-activos?tab=solicitudes`,
-    });
-  } catch (err) {
-    console.error("Venta de activos: no se pudo enviar el aviso de cierre:", err);
-    return NextResponse.json({ error: "No se pudo enviar el correo" }, { status: 500 });
+  // Recipient → the publications they must act on.
+  const envios = new Map<string, typeof pubs>();
+  for (const e of para) envios.set(e, pubs);
+  for (const p of pubs) {
+    const e = p.publicado_por ? emailPublicador.get(p.publicado_por) : "";
+    if (!e || paraTi.has(e.toLowerCase())) continue;
+    envios.set(e, [...(envios.get(e) ?? []), p]);
   }
+  // Nobody to tell yet: keep them unmarked so the notice goes out once someone can act.
+  if (envios.size === 0) return NextResponse.json({ enviados: 0, publicaciones: pubs.length });
+
+  const url = `${await getSiteUrl()}/venta-activos?tab=solicitudes`;
+  let enviados = 0;
+  for (const [to, suyas] of envios) {
+    try {
+      await sendVentaEmail({
+        to: [to],
+        asunto: `Publicaciones en fecha de cierre (${suyas.length})`,
+        titulo: "Llegaron a la fecha de cierre",
+        parrafos: ["Llegaron a la fecha de cierre:", ...suyas.map(linea), "Adjudica o sortea las que tienen interesados, o retira las que no."],
+        ctaTexto: "Abrir Venta de activos",
+        url,
+      });
+      enviados++;
+    } catch (err) {
+      console.error("Venta de activos: no se pudo enviar el aviso de cierre:", err);
+    }
+  }
+  if (enviados === 0) return NextResponse.json({ error: "No se pudo enviar el correo" }, { status: 500 });
 
   await admin
     .from("venta_publicaciones")
     .update({ cierre_avisado_at: new Date().toISOString() })
     .in("id", pubs.map((p) => p.id))
     .is("cierre_avisado_at", null);
-  return NextResponse.json({ enviados: para.length, publicaciones: pubs.length });
+  return NextResponse.json({ enviados, publicaciones: pubs.length });
 }
