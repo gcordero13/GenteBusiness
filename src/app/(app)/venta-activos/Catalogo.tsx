@@ -365,8 +365,14 @@ type PropsTarjeta = {
 /** The eyebrow over a product's name: its category, else what kind of thing it is. */
 const categoriaDe = (p: PublicacionCatalogo) => p.categoria ?? (p.origen === "articulo" ? "Artículo" : "Equipo");
 
-function TarjetaCatalogo({ p, onVerDetalle, ...accion }: PropsTarjeta & { onVerDetalle: () => void }) {
+/**
+ * One product card of the catalog. Exported so the article form previews
+ * exactly this card; there (`vistaPrevia`) a price of 0 means "not typed yet"
+ * rather than free.
+ */
+export function TarjetaCatalogo({ p, onVerDetalle, vistaPrevia = false, ...accion }: PropsTarjeta & { onVerDetalle: () => void; vistaPrevia?: boolean }) {
   const condicion = CONDICIONES[p.condicion];
+  const sinPrecio = vistaPrevia && !(p.precio > 0);
   const titulo = p.modelo ?? p.nombre;
   const linea = lineaProducto(p);
 
@@ -416,8 +422,8 @@ function TarjetaCatalogo({ p, onVerDetalle, ...accion }: PropsTarjeta & { onVerD
         </div>
         {p.nota && <p className="line-clamp-2 text-sm text-muted-foreground">{p.nota}</p>}
         <div className="mt-auto space-y-0.5">
-          <p className="text-[26px] leading-none font-extrabold tracking-tight tabular-nums">{formatoRD(p.precio)}</p>
-          <Financiamiento p={p} />
+          <p className={cn("text-[26px] leading-none font-extrabold tracking-tight tabular-nums", sinPrecio && "text-muted-foreground/60")}>{sinPrecio ? "RD$ —" : formatoRD(p.precio)}</p>
+          {sinPrecio ? <p className="text-[13px] text-muted-foreground">Escribe el precio para ver las cuotas</p> : <Financiamiento p={p} />}
         </div>
         <AccionCompra p={p} {...accion} />
       </div>

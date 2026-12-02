@@ -159,6 +159,7 @@ export function VentaWorkspace({
             puedeInventario={datos.permisos.gestionar}
             categorias={admin.categorias}
             empresas={admin.empresas}
+            onVerCatalogo={() => cambiarTab("vista")}
           />
         )}
         {admin && tab === "ventas" && <Ventas ventas={admin.ventas} ventaInicial={ventaInicial} />}

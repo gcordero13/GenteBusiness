@@ -143,6 +143,8 @@ export const CATEGORIA_MAX = 60;
 export const UBICACION_MAX = 160;
 /** An article needs room to describe itself (size, defects, what is included). */
 export const DESCRIPCION_MAX = 1000;
+/** A typo guard (an extra zero or two), shared by the server and the bulk import's preview. */
+export const PRECIO_MAX = 100_000_000;
 
 /**
  * Who may manage a publication (and the sale that comes from it): TI

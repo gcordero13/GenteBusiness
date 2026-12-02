@@ -494,9 +494,13 @@ describe("VentaWorkspace · artículos (Fase C)", () => {
     expect(within(tarjeta).getAllByRole("button", { name: "Adjudicar" })).toHaveLength(2);
 
     fireEvent.click(screen.getByRole("tab", { name: /Publicar/ }));
-    // No inventory to publish: straight to the article form.
-    expect(screen.queryByRole("radiogroup", { name: "Qué publicar" })).not.toBeInTheDocument();
+    // No inventory to publish: straight to the article form, with the Excel import next to it.
+    const modos = screen.getByRole("radiogroup", { name: "Qué publicar" });
+    expect(within(modos).queryByRole("radio", { name: "Del inventario de TI" })).not.toBeInTheDocument();
+    expect(within(modos).getByRole("radio", { name: "Artículo nuevo" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByLabelText("Nombre del artículo")).toBeInTheDocument();
+    fireEvent.click(within(modos).getByRole("radio", { name: "Importar desde Excel" }));
+    expect(screen.getByRole("button", { name: "Descargar plantilla" })).toBeInTheDocument();
   });
 
   it("lets TI switch between the inventory and a new article", () => {

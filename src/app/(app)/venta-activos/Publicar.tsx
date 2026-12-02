@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Boxes, PackagePlus, Settings2, Sofa, Upload } from "lucide-react";
+import { Boxes, FileSpreadsheet, PackagePlus, Settings2, Sofa, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { mostrarGuardado } from "@/components/Guardado";
 import { cn } from "@/lib/utils";
@@ -13,18 +13,25 @@ import { CONDICIONES, CUOTAS_MAX_LIMITE, cuotasSugeridas, type Condicion } from 
 import type { Elegible } from "@/lib/venta/tipos";
 import { Insignia } from "../inventario-ti/piezas";
 import { guardarAjustesVenta, publicarActivos } from "./actions";
+import { ImportarArticulos } from "./ImportarArticulos";
 import { PublicarArticulo } from "./PublicarArticulo";
 import { BOTON_PRIMARIO, CAMPO, FOCO, FotoVenta, Vacio, VistaPreviaTarjeta, hoyRD, sumarDias } from "./piezas";
 
 const ETIQUETA = "block text-xs font-medium text-muted-foreground";
 
-type ModoPublicar = "inventario" | "articulo";
+type ModoPublicar = "inventario" | "articulo" | "importar";
+
+const MODOS: { clave: ModoPublicar; label: string; icono: typeof Boxes }[] = [
+  { clave: "inventario", label: "Del inventario de TI", icono: Boxes },
+  { clave: "articulo", label: "Artículo nuevo", icono: Sofa },
+  { clave: "importar", label: "Importar desde Excel", icono: FileSpreadsheet },
+];
 
 /**
  * "Publicar": TI publishes eligible inventory assets ("Del inventario de
  * TI"), and since Fase C anyone with "Agregar" (TI too) publishes a free
- * company article ("Artículo nuevo"). Publishers who aren't TI only get the
- * article form.
+ * company article ("Artículo nuevo") or many at once from a spreadsheet
+ * ("Importar desde Excel"). Publishers who aren't TI get only the last two.
  */
 export function Publicar({
   elegibles,
@@ -33,6 +40,7 @@ export function Publicar({
   puedeInventario = true,
   categorias = [],
   empresas = [],
+  onVerCatalogo,
 }: {
   elegibles: Elegible[];
   ajustes: { porcentajeMinimo: number; diasCierre: number };
@@ -41,39 +49,37 @@ export function Publicar({
   puedeInventario?: boolean;
   categorias?: string[];
   empresas?: { id: string; nombre: string }[];
+  /** "Ver en el catálogo" after publishing. */
+  onVerCatalogo?: () => void;
 }) {
   const [modo, setModo] = useState<ModoPublicar>(puedeInventario ? "inventario" : "articulo");
+  const modos = MODOS.filter((m) => puedeInventario || m.clave !== "inventario");
 
   return (
     <div className="space-y-4">
-      {puedeInventario && (
-        <div role="radiogroup" aria-label="Qué publicar" className="flex w-fit max-w-full gap-1 rounded-2xl border bg-card p-1 shadow-sm">
-          {(
-            [
-              ["inventario", "Del inventario de TI", Boxes],
-              ["articulo", "Artículo nuevo", Sofa],
-            ] as const
-          ).map(([clave, label, Icono]) => (
-            <button
-              key={clave}
-              type="button"
-              role="radio"
-              aria-checked={modo === clave}
-              onClick={() => setModo(clave)}
-              className={cn(
-                "inline-flex h-9 items-center gap-2 rounded-xl px-3.5 text-sm whitespace-nowrap transition-colors",
-                FOCO,
-                modo === clave ? "bg-[#036E6C] font-semibold text-white shadow-sm" : "font-medium text-muted-foreground hover:bg-muted hover:text-foreground",
-              )}
-            >
-              <Icono className="size-4" aria-hidden />
-              {label}
-            </button>
-          ))}
-        </div>
-      )}
-      {modo === "articulo" || !puedeInventario ? (
-        <PublicarArticulo ajustes={ajustes} categorias={categorias} empresas={empresas} />
+      <div role="radiogroup" aria-label="Qué publicar" className="flex w-fit max-w-full flex-wrap gap-1 rounded-2xl border bg-card p-1 shadow-sm">
+        {modos.map(({ clave, label, icono: Icono }) => (
+          <button
+            key={clave}
+            type="button"
+            role="radio"
+            aria-checked={modo === clave}
+            onClick={() => setModo(clave)}
+            className={cn(
+              "inline-flex h-9 items-center gap-2 rounded-xl px-3.5 text-sm whitespace-nowrap transition-colors",
+              FOCO,
+              modo === clave ? "bg-[#036E6C] font-semibold text-white shadow-sm" : "font-medium text-muted-foreground hover:bg-muted hover:text-foreground",
+            )}
+          >
+            <Icono className="size-4" aria-hidden />
+            {label}
+          </button>
+        ))}
+      </div>
+      {modo === "importar" ? (
+        <ImportarArticulos empresas={empresas} onVerCatalogo={onVerCatalogo} />
+      ) : modo === "articulo" || !puedeInventario ? (
+        <PublicarArticulo ajustes={ajustes} categorias={categorias} empresas={empresas} onVerCatalogo={onVerCatalogo} />
       ) : (
         <PublicarInventario elegibles={elegibles} ajustes={ajustes} resaltado={resaltado} />
       )}

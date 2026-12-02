@@ -18,6 +18,7 @@ import {
   DESCRIPCION_MAX,
   MAX_FOTO_BYTES,
   MAX_FOTOS,
+  PRECIO_MAX,
   puedeGestionar,
   TITULO_MAX,
   UBICACION_MAX,
@@ -29,8 +30,6 @@ import { BUCKET_FOTOS, cuotasValidas, eventoVenta, fechaValida, hoyRD, revalidar
 export interface Resultado {
   error?: string;
 }
-
-const PRECIO_MAX = 100_000_000;
 
 const TIPOS: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
 const EXTENSIONES: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp" };
