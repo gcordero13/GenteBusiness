@@ -157,6 +157,13 @@ export function fotoImprimible(url: string | null): boolean {
   return !ext || ext === "jpg" || ext === "jpeg" || ext === "png" || ext === "jfif";
 }
 
+/** Photos under this size print visibly soft on a 300 dpi card printer (the frame is ~24 × 29 mm). */
+export const FOTO_MINIMA = { ancho: 280, alto: 340 };
+
+export function fotoBajaResolucion(ancho: number, alto: number): boolean {
+  return ancho < FOTO_MINIMA.ancho || alto < FOTO_MINIMA.alto;
+}
+
 /** Warnings that don't depend on the layout (the layout ones come from the scene: nombre_largo, puesto_largo). */
 export function avisosDatos(datos: DatosCarnet): AvisoCarnet[] {
   const avisos: AvisoCarnet[] = [];

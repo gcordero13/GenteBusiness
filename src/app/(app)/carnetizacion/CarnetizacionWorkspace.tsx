@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, FileText, Printer, Search, X } from "lucide-react";
+import { AlertTriangle, Eye, Printer, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { avisosDatos, ESTADOS_CARNET, type EstadoCarnet } from "@/lib/carnet/datos";
@@ -12,8 +12,8 @@ import type { DatosCarnetizacion, EmpresaCarnetizacion, PersonaCarnetizacion } f
 import { avisosEscena } from "./CarnetPreview";
 import { DisenosTab } from "./DisenosTab";
 import { HistorialTab } from "./HistorialTab";
-import { ImprimirDialog, urlPdfCarnets } from "./ImprimirDialog";
 import { PersonaPanel } from "./PersonaPanel";
+import { VistaPreviaImpresion } from "./VistaPreviaImpresion";
 
 export type PestanaCarnet = "colaboradores" | "historial" | "disenos";
 
@@ -44,7 +44,9 @@ export function CarnetizacionWorkspace({ datos, tabInicial, personaInicial }: { 
   const [filtros, setFiltros] = useState<FiltrosCarnet>(FILTROS_INICIALES);
   const [seleccion, setSeleccion] = useState<Set<string>>(new Set());
   const [personaId, setPersonaId] = useState<string | null>(personaInicial);
-  const [imprimir, setImprimir] = useState<string[] | null>(null);
+  const [vistaPrevia, setVistaPrevia] = useState<string[] | null>(null);
+  // A person opened from the print preview (to fix a warning) returns to it when their panel closes.
+  const [volverAVista, setVolverAVista] = useState<string[] | null>(null);
   const [limite, setLimite] = useState(POR_PAGINA);
 
   const empresaDe = useMemo(() => new Map(empresas.map((e) => [e.id, e])), [empresas]);
@@ -69,6 +71,16 @@ export function CarnetizacionWorkspace({ datos, tabInicial, personaInicial }: { 
     if (id && !porId.has(id)) return; // e.g. a deactivated person from the history
     setPersonaId(id);
     ponerEnUrl({ persona: id });
+  }
+  function abrirDesdeVista(id: string) {
+    setVolverAVista(vistaPrevia);
+    setVistaPrevia(null);
+    abrirPersona(id);
+  }
+  function cerrarPersona() {
+    abrirPersona(null);
+    if (volverAVista) setVistaPrevia(volverAVista);
+    setVolverAVista(null);
   }
   function alternar(id: string) {
     setSeleccion((s) => {
@@ -286,14 +298,15 @@ export function CarnetizacionWorkspace({ datos, tabInicial, personaInicial }: { 
                 <button type="button" onClick={() => setSeleccion(new Set())} className="text-sm text-muted-foreground hover:underline">
                   Quitar selección
                 </button>
-                <a href={urlPdfCarnets([...seleccion])} target="_blank" rel="noopener" className="inline-flex h-8 items-center gap-1.5 rounded-lg border bg-background px-3 text-sm font-medium hover:bg-muted">
-                  <FileText className="size-4" aria-hidden />
-                  Vista previa PDF
-                </a>
-                {permisos.editar && (
-                  <Button size="sm" className="gap-1.5 bg-[#036E6C] text-white hover:bg-[#036E6C]/90" onClick={() => setImprimir([...seleccion])}>
+                {permisos.editar ? (
+                  <Button size="sm" className="gap-1.5 bg-[#036E6C] text-white hover:bg-[#036E6C]/90" onClick={() => setVistaPrevia([...seleccion])}>
                     <Printer className="size-4" aria-hidden />
                     Imprimir {seleccion.size} {seleccion.size === 1 ? "carnet" : "carnets"}
+                  </Button>
+                ) : (
+                  <Button size="sm" variant="outline" className="gap-1.5" onClick={() => setVistaPrevia([...seleccion])}>
+                    <Eye className="size-4" aria-hidden />
+                    Vista previa de impresión
                   </Button>
                 )}
               </div>
@@ -308,14 +321,21 @@ export function CarnetizacionWorkspace({ datos, tabInicial, personaInicial }: { 
           persona={persona}
           empresa={persona.contacto.empresaId ? (empresaDe.get(persona.contacto.empresaId) ?? null) : null}
           puedeEditar={permisos.editar}
-          onCerrar={() => abrirPersona(null)}
-          onImprimir={() => setImprimir([persona.id])}
+          onCerrar={cerrarPersona}
+          onVistaPrevia={() => {
+            setVolverAVista(null);
+            abrirPersona(null);
+            setVistaPrevia([persona.id]);
+          }}
         />
       )}
-      {imprimir && (
-        <ImprimirDialog
-          personas={imprimir.map((id) => porId.get(id)).filter((p): p is PersonaCarnetizacion => Boolean(p)).map((p) => ({ id: p.id, nombre: `${p.datos.nombre} ${p.datos.apellidos}`.trim(), estado: p.estado }))}
-          onCerrar={() => setImprimir(null)}
+      {vistaPrevia && (
+        <VistaPreviaImpresion
+          personas={vistaPrevia.map((id) => porId.get(id)).filter((p): p is PersonaCarnetizacion => Boolean(p))}
+          empresas={empresas}
+          puedeEditar={permisos.editar}
+          onCerrar={() => setVistaPrevia(null)}
+          onAbrirPersona={abrirDesdeVista}
           onImpreso={() => {
             setSeleccion(new Set());
             router.refresh();

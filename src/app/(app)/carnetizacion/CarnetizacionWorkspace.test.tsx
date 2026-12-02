@@ -86,23 +86,40 @@ describe("CarnetizacionWorkspace", () => {
     expect(screen.getByText("María Pérez")).toBeInTheDocument();
   });
 
-  it("selecting people shows the sticky print bar, which asks for the reason", () => {
+  it("selecting people shows the sticky print bar, which opens the print preview with the reason", () => {
     render(<CarnetizacionWorkspace datos={datos()} tabInicial="colaboradores" personaInicial={null} />);
     fireEvent.click(screen.getByLabelText("Seleccionar a Ana Díaz"));
     fireEvent.click(screen.getByLabelText("Seleccionar a María Pérez"));
     fireEvent.click(screen.getByRole("button", { name: "Imprimir 2 carnets" }));
     const dialogo = screen.getByRole("dialog");
-    expect(within(dialogo).getByText("Imprimir 2 carnets")).toBeInTheDocument();
+    expect(within(dialogo).getByRole("heading", { name: "Vista previa de impresión" })).toBeInTheDocument();
+    expect(within(dialogo).getAllByRole("img", { name: /^Carnet de / })).toHaveLength(2);
     // Mixed states: no reason is preselected.
-    fireEvent.click(within(dialogo).getByRole("button", { name: "Imprimir y registrar 2" }));
+    expect(within(dialogo).getByLabelText("Motivo")).toHaveValue("");
+    fireEvent.click(within(dialogo).getByRole("button", { name: "Imprimir y registrar" }));
     expect(within(dialogo).getByRole("alert")).toHaveTextContent("Elige el motivo");
   });
 
-  it("hides printing without Editar", () => {
+  it("a warning in the preview opens that person's panel, and closing it returns to the preview", () => {
+    render(<CarnetizacionWorkspace datos={datos()} tabInicial="colaboradores" personaInicial={null} />);
+    fireEvent.click(screen.getByLabelText("Seleccionar a Ana Díaz"));
+    fireEvent.click(screen.getByLabelText("Seleccionar a María Pérez"));
+    fireEvent.click(screen.getByRole("button", { name: "Imprimir 2 carnets" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Sin foto.*María Pérez/ }));
+    const panel = screen.getByRole("dialog");
+    expect(within(panel).getByRole("heading", { name: "María Pérez" })).toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+    expect(screen.getByRole("heading", { name: "Vista previa de impresión" })).toBeInTheDocument();
+  });
+
+  it("hides printing without Editar but keeps the preview", () => {
     render(<CarnetizacionWorkspace datos={datos({ permisos: { ver: true, editar: false, administrar: false } })} tabInicial="colaboradores" personaInicial={null} />);
     fireEvent.click(screen.getByLabelText("Seleccionar a Ana Díaz"));
     expect(screen.queryByRole("button", { name: /Imprimir/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Vista previa PDF" }).getAttribute("href")).toBe("/api/carnetizacion/pdf?ids=c2");
+    fireEvent.click(screen.getByRole("button", { name: "Vista previa de impresión" }));
+    const dialogo = screen.getByRole("dialog");
+    expect(within(dialogo).getByRole("img", { name: "Carnet de Ana Díaz" })).toBeInTheDocument();
+    expect(within(dialogo).queryByRole("button", { name: "Imprimir y registrar" })).not.toBeInTheDocument();
   });
 
   it("opens a person's panel with the live preview and saves adjusted text", async () => {
@@ -118,6 +135,11 @@ describe("CarnetizacionWorkspace", () => {
     expect(refresh).toHaveBeenCalled();
     fireEvent.click(within(panel).getByRole("button", { name: /Restaurar desde la Agenda/ }));
     expect(within(panel).getByLabelText(/Nombre\(s\)/)).toHaveValue("María");
+    // The panel's print button opens the preview with just this card.
+    fireEvent.click(within(panel).getByRole("button", { name: "Vista previa de impresión" }));
+    const vista = screen.getByRole("dialog");
+    expect(within(vista).getByText(/Carnet de María Pérez · CR80/)).toBeInTheDocument();
+    expect(within(vista).getAllByRole("img", { name: /^Carnet de / })).toHaveLength(1);
   });
 
   it("lists the history and picks a company's design", async () => {

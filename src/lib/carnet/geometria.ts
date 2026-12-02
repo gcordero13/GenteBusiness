@@ -77,9 +77,18 @@ export interface EntradaEscena {
 
 export type AvisoEscena = "nombre_largo" | "puesto_largo";
 
+/** How the text ended up fitting, for the print review (things that print fine but deserve a look). */
+export interface RevisionEscena {
+  /** The first name(s) or the surnames fit only at their minimum size (not cut). */
+  nombreAlMinimo: boolean;
+  /** Lines the position took (0 = no position). */
+  puestoLineas: number;
+}
+
 export interface Escena {
   elementos: Elemento[];
   avisos: AvisoEscena[];
+  revision: RevisionEscena;
 }
 
 // ---------------------------------------------------------------- paths
@@ -335,6 +344,7 @@ function logoEnCaja(
 interface Bloque {
   elementos: Elemento[];
   avisos: AvisoEscena[];
+  revision: RevisionEscena;
   /** Baseline of the last line written (the department, or the position). */
   ultimaLinea: number;
 }
@@ -356,6 +366,8 @@ function bloqueTexto(
   const nombre = ajustarBloque(t.nombre, medidorHelvetica(false), ANCHO_UTIL, { max: 10, min: 7 });
   const apellidos = ajustarBloque(t.apellidos, medidorHelvetica(true), ANCHO_UTIL, { max: 15, min: 9 });
   if (nombre.desborda || apellidos.desborda) avisos.push("nombre_largo");
+  const alMinimo = (b: { lineas: string[]; tam: number; desborda: boolean }, min: number) => !b.desborda && b.lineas.length > 0 && b.tam <= min;
+  const revision: RevisionEscena = { nombreAlMinimo: alMinimo(nombre, 7) || alMinimo(apellidos, 9), puestoLineas: 0 };
   if (nombre.lineas[0]) elementos.push(texto(nombre.lineas[0], ancla, y.nombre, nombre.tam, false, TINTA.nombre, alinear));
   if (apellidos.lineas[0]) elementos.push(texto(apellidos.lineas[0], ancla, y.apellidos, apellidos.tam, true, TINTA.apellidos, alinear));
 
@@ -370,6 +382,7 @@ function bloqueTexto(
     const medir = medidorHelvetica(true);
     const puesto = ajustarBloque(t.puesto, medir, ANCHO_UTIL - reserva, { max: 7.5, min: 6.25, maxLineas: 2, min2: 5.75 });
     if (puesto.desborda) avisos.push("puesto_largo");
+    revision.puestoLineas = puesto.lineas.length;
     const alto = puesto.tam * PT_EN_MM;
     const interlinea = alto * 1.22;
     const mayus = alto * ALTURA_MAYUSCULA;
@@ -414,7 +427,7 @@ function bloqueTexto(
     elementos.push(texto(recortarTexto(dep.lineas[0] ?? "", medir, dep.tam, disponible), xDepto, yDep, dep.tam, false, TINTA.departamento, alinear));
     ultima = yDep;
   }
-  return { elementos, avisos, ultimaLinea: ultima };
+  return { elementos, avisos, revision, ultimaLinea: ultima };
 }
 
 const COLABORADOR = "COLABORADOR";
@@ -429,6 +442,7 @@ export function construirEscena(entrada: EntradaEscena): Escena {
   const elementos: Elemento[] = [{ tipo: "forma", d: TARJETA, pintura: TINTA.fondo }];
   const { logo, empresa, texto: t } = entrada;
   const avisos: AvisoEscena[] = [];
+  let revision: RevisionEscena = { nombreAlMinimo: false, puestoLineas: 0 };
 
   if (entrada.opcion === 1 || entrada.opcion === 3) {
     const cabecera = cabeceraCurva(0);
@@ -440,6 +454,7 @@ export function construirEscena(entrada: EntradaEscena): Escena {
     const b = bloqueTexto(t, "izq", { nombre: 53.2, apellidos: 58.6, puesto: 65.2 }, colores, paleta.puesto);
     elementos.push(...b.elementos);
     avisos.push(...b.avisos);
+    revision = b.revision;
     elementos.push({ tipo: "trazo", d: linea(MX, 74.2, DER, 74.2), color: TINTA.divisor, grosor: 0.18, redondo: false });
     elementos.push(texto(COLABORADOR, MX, 80.7, TAM_COLABORADOR, true, TINTA.colaborador, "izq", ESPACIADO_COLABORADOR));
     elementos.push(...logoEnCaja({ x: DER - 16, y: 76.3, w: 16, h: 5.2 }, "der", logo, false, empresa, paleta.puesto).filter(soloImagen));
@@ -455,6 +470,7 @@ export function construirEscena(entrada: EntradaEscena): Escena {
     const b = bloqueTexto(t, "centro", { nombre: 52.2, apellidos: 57.6, puesto: 63.6 }, colores, paleta.puesto);
     elementos.push(...b.elementos);
     avisos.push(...b.avisos);
+    revision = b.revision;
     // Full company logo + COLABORADOR, squeezed if the text above took 2 lines.
     const arriba = Math.max(68.4, b.ultimaLinea + 1.8);
     const alto = Math.max(3.2, Math.min(7.2, 76.1 - arriba));
@@ -477,11 +493,12 @@ export function construirEscena(entrada: EntradaEscena): Escena {
     const b = bloqueTexto(t, "der", { nombre: 53.4, apellidos: 58.8, puesto: 65.2 }, colores, paleta.puesto);
     elementos.push(...b.elementos);
     avisos.push(...b.avisos);
+    revision = b.revision;
     elementos.push({ tipo: "trazo", d: linea(MX, 74.2, DER, 74.2), color: TINTA.divisor, grosor: 0.18, redondo: false });
     elementos.push(...logoEnCaja({ x: MX, y: 76.3, w: 16, h: 5.2 }, "izq", logo, false, empresa, paleta.puesto).filter(soloImagen));
     elementos.push(texto(COLABORADOR, DER, 80.7, TAM_COLABORADOR, true, TINTA.colaborador, "der", ESPACIADO_COLABORADOR));
   }
-  return { elementos, avisos };
+  return { elementos, avisos, revision };
 }
 
 /** The small corner mark is only worth drawing as the real logo (a tiny wordmark would be illegible). */

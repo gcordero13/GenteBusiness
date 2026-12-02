@@ -2,36 +2,32 @@
 
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, FileText, Printer, RotateCcw } from "lucide-react";
+import { AlertTriangle, Printer, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { mostrarGuardado } from "@/components/Guardado";
-import { cn } from "@/lib/utils";
-import { avisosDatos, ESTADOS_CARNET, TEXTO_AVISO, type AvisoCarnet } from "@/lib/carnet/datos";
+import { avisosDatos, ESTADOS_CARNET, FOTO_MINIMA, fotoBajaResolucion, TEXTO_AVISO, type AvisoCarnet } from "@/lib/carnet/datos";
 import { NOMBRES_OPCION } from "@/lib/carnet/diseno";
 import { Panel, Insignia, fecha } from "../inventario-ti/piezas";
 import { guardarAjustesPersona, type EmpresaCarnetizacion, type PersonaCarnetizacion } from "./actions";
 import { CarnetPreview, avisosEscena } from "./CarnetPreview";
-import { urlPdfCarnets } from "./ImprimirDialog";
 
 type Campos = { nombre: string; apellidos: string; puesto: string; departamento: string };
 
 const TONO = { neutral: "grey", ok: "ok", warn: "warn" } as const;
-
-/** Photos under this size print visibly soft on a 300 dpi card printer (the frame is ~24 × 29 mm). */
-const MIN_FOTO = { ancho: 280, alto: 340 };
 
 export function PersonaPanel({
   persona,
   empresa,
   puedeEditar,
   onCerrar,
-  onImprimir,
+  onVistaPrevia,
 }: {
   persona: PersonaCarnetizacion;
   empresa: EmpresaCarnetizacion | null;
   puedeEditar: boolean;
   onCerrar: () => void;
-  onImprimir: () => void;
+  /** Opens the print preview with this card (printing and the reason happen there). */
+  onVistaPrevia: () => void;
 }) {
   const router = useRouter();
   const guardados: Campos = { nombre: persona.datos.nombre, apellidos: persona.datos.apellidos, puesto: persona.datos.puesto, departamento: persona.datos.departamento };
@@ -49,7 +45,7 @@ export function PersonaPanel({
     const img = new Image();
     img.onload = () => {
       if (!vigente) return;
-      setFotoChica(img.naturalWidth < MIN_FOTO.ancho || img.naturalHeight < MIN_FOTO.alto ? { ancho: img.naturalWidth, alto: img.naturalHeight } : null);
+      setFotoChica(fotoBajaResolucion(img.naturalWidth, img.naturalHeight) ? { ancho: img.naturalWidth, alto: img.naturalHeight } : null);
     };
     img.src = fotoUrl;
     return () => {
@@ -134,7 +130,7 @@ export function PersonaPanel({
             ))}
             {fotoChica && (
               <Aviso>
-                Foto de baja resolución ({fotoChica.ancho} × {fotoChica.alto} px): puede verse borrosa. Se recomienda al menos {MIN_FOTO.ancho} × {MIN_FOTO.alto} px.
+                Foto de baja resolución ({fotoChica.ancho} × {fotoChica.alto} px): puede verse borrosa. Se recomienda al menos {FOTO_MINIMA.ancho} × {FOTO_MINIMA.alto} px.
               </Aviso>
             )}
             {empresa?.avisoLogo && <Aviso>{empresa.avisoLogo}</Aviso>}
@@ -188,23 +184,16 @@ export function PersonaPanel({
       </div>
 
       <div className="sticky bottom-0 mt-auto flex flex-wrap justify-end gap-2 border-t bg-background px-5 py-3">
-        <a
-          href={urlPdfCarnets([persona.id])}
-          target="_blank"
-          rel="noopener"
-          className={cn("inline-flex h-8 items-center gap-1.5 rounded-lg border bg-background px-3 text-sm font-medium hover:bg-muted", sucio && "pointer-events-none opacity-50")}
-          aria-disabled={sucio}
-          title={sucio ? "Guarda los cambios antes de generar el PDF" : "Ver el PDF sin registrar la emisión"}
+        <Button
+          size="sm"
+          className="gap-1.5 bg-[#036E6C] text-white hover:bg-[#036E6C]/90"
+          onClick={onVistaPrevia}
+          disabled={sucio}
+          title={sucio ? "Guarda los cambios antes de imprimir" : "Revisa el carnet a tamaño real y el PDF antes de imprimirlo"}
         >
-          <FileText className="size-4" aria-hidden />
-          Vista previa PDF
-        </a>
-        {puedeEditar && (
-          <Button size="sm" className="gap-1.5 bg-[#036E6C] text-white hover:bg-[#036E6C]/90" onClick={onImprimir} disabled={sucio} title={sucio ? "Guarda los cambios antes de imprimir" : undefined}>
-            <Printer className="size-4" aria-hidden />
-            Imprimir y registrar
-          </Button>
-        )}
+          <Printer className="size-4" aria-hidden />
+          Vista previa de impresión
+        </Button>
       </div>
     </Panel>
   );
