@@ -47,6 +47,44 @@ describe("vincularPorNombre", () => {
     ).toEqual([]);
     expect(vincularPorNombre([{ n3k_id: 8, nombre: "Yiraida Fermin", contacto_id: null, vinculo: "manual" }], contactos)).toEqual([]);
   });
+
+  describe("by words, when the N3000 name is shorter or ordered differently", () => {
+    const agenda = [
+      { id: "k1", nombre: "Yiraida Altagracia Fermín Pérez", nombres: "Yiraida Altagracia", apellidos: "Fermín Pérez" },
+      { id: "k2", nombre: "María Peñaló de la Cruz", nombres: "María", apellidos: "Peñaló de la Cruz" },
+      { id: "k3", nombre: "Juan Pablo Mojica", nombres: "Juan Pablo", apellidos: "Mojica" },
+      { id: "k4", nombre: "Juan Mojica Santos", nombres: "Juan", apellidos: "Mojica Santos" },
+    ];
+
+    it("links when every N3000 word is in the contact's name", () => {
+      expect(vincularPorNombre([{ n3k_id: 1, nombre: "YIRAIDA FERMIN", contacto_id: null }], agenda)).toEqual([{ persona_id: 1, contacto_id: "k1" }]);
+    });
+
+    it("links when the contact's first name and first surname are in the N3000 name", () => {
+      expect(vincularPorNombre([{ n3k_id: 2, nombre: "MARIA PENALO - CONTABILIDAD", contacto_id: null }], agenda)).toEqual([{ persona_id: 2, contacto_id: "k2" }]);
+    });
+
+    it("leaves it when two contacts fit", () => {
+      expect(vincularPorNombre([{ n3k_id: 3, nombre: "JUAN MOJICA", contacto_id: null }], agenda)).toEqual([]);
+    });
+
+    it("never gives the same contact to two people, nor a contact already linked", () => {
+      expect(
+        vincularPorNombre(
+          [
+            { n3k_id: 4, nombre: "YIRAIDA FERMIN", contacto_id: null },
+            { n3k_id: 5, nombre: "Y. FERMIN PEREZ", contacto_id: null },
+          ],
+          agenda,
+        ),
+      ).toEqual([]);
+      expect(vincularPorNombre([{ n3k_id: 6, nombre: "YIRAIDA FERMIN", contacto_id: null }], agenda.map((c) => ({ ...c, ocupado: c.id === "k1" })))).toEqual([]);
+    });
+
+    it("does not match on a single word", () => {
+      expect(vincularPorNombre([{ n3k_id: 7, nombre: "YIRAIDA", contacto_id: null }], agenda)).toEqual([]);
+    });
+  });
 });
 
 describe("construirCambioPuertas", () => {

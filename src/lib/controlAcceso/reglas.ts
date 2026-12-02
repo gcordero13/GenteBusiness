@@ -28,34 +28,66 @@ export interface ContactoParaVincular {
   nombre: string;
   /** Only active contacts are matched; missing = active. */
   activo?: boolean;
+  /** Agenda first name(s) and surname(s), for the word rule (optional). */
+  nombres?: string | null;
+  apellidos?: string | null;
+  /** Already linked to another N3000 person: never offered again. */
+  ocupado?: boolean;
+}
+
+const PALABRAS_VACIAS = new Set(["de", "del", "la", "las", "los", "y"]);
+function palabras(nombre: string | null | undefined): string[] {
+  return normalizarNombre(nombre)
+    .replace(/[^a-z0-9ñ ]/g, " ")
+    .split(" ")
+    .filter((w) => w.length > 1 && !PALABRAS_VACIAS.has(w));
 }
 
 /**
- * Automatic links to the Agenda: an unlinked N3000 person is linked to the
- * ACTIVE contact whose full name matches exactly (accents, case and spaces
- * aside), only when that is unambiguous - one contact with that name and one
- * unlinked person with it. Everything else is left for a manual link.
+ * Automatic links to the Agenda (an unlinked N3000 person → an ACTIVE contact
+ * not linked to anyone else), only when unambiguous:
+ * 1. the full name matches exactly (accents, case and spaces aside); else
+ * 2. by words (user 2026-12-02: N3000 names are shorter, e.g. "YIRAIDA FERMIN"
+ *    for "Yiraida Fermín Pérez"): every word of the N3000 name (2+ words) is in
+ *    the contact's name, or the contact's first name and first surname are both
+ *    in the N3000 name.
+ * A link is made only when the person has exactly one candidate AND that
+ * contact is the candidate of no other unlinked person. Everything else is
+ * left for a manual link.
  */
 export function vincularPorNombre(personas: PersonaParaVincular[], contactos: ContactoParaVincular[]): { persona_id: number; contacto_id: string }[] {
-  const contactosPorNombre = new Map<string, string[]>();
-  for (const c of contactos) {
-    if (c.activo === false) continue;
-    const n = normalizarNombre(c.nombre);
-    if (!n) continue;
-    contactosPorNombre.set(n, [...(contactosPorNombre.get(n) ?? []), c.id]);
-  }
+  const libres = contactos.filter((c) => c.activo !== false && !c.ocupado);
   const sinVincular = personas.filter((p) => !p.contacto_id && p.vinculo !== "manual");
-  const personasPorNombre = new Map<string, number>();
-  for (const p of sinVincular) {
-    const n = normalizarNombre(p.nombre);
-    personasPorNombre.set(n, (personasPorNombre.get(n) ?? 0) + 1);
-  }
-  const vinculos: { persona_id: number; contacto_id: string }[] = [];
+
+  const candidatos = new Map<number, string[]>();
   for (const p of sinVincular) {
     const n = normalizarNombre(p.nombre);
     if (!n) continue;
-    const ids = contactosPorNombre.get(n);
-    if (ids?.length === 1 && personasPorNombre.get(n) === 1) vinculos.push({ persona_id: p.n3k_id, contacto_id: ids[0] });
+    const exactos = libres.filter((c) => normalizarNombre(c.nombre) === n).map((c) => c.id);
+    if (exactos.length > 0) {
+      candidatos.set(p.n3k_id, exactos);
+      continue;
+    }
+    const pw = palabras(p.nombre);
+    const setP = new Set(pw);
+    const ids = libres
+      .filter((c) => {
+        const cw = new Set(palabras(c.nombre));
+        if (pw.length >= 2 && pw.every((w) => cw.has(w))) return true;
+        const primerNombre = palabras(c.nombres)[0];
+        const primerApellido = palabras(c.apellidos)[0];
+        return !!primerNombre && !!primerApellido && setP.has(primerNombre) && setP.has(primerApellido);
+      })
+      .map((c) => c.id);
+    if (ids.length > 0) candidatos.set(p.n3k_id, ids);
+  }
+
+  const vecesCandidato = new Map<string, number>();
+  for (const ids of candidatos.values()) for (const id of ids) vecesCandidato.set(id, (vecesCandidato.get(id) ?? 0) + 1);
+
+  const vinculos: { persona_id: number; contacto_id: string }[] = [];
+  for (const [persona_id, ids] of candidatos) {
+    if (ids.length === 1 && vecesCandidato.get(ids[0]) === 1) vinculos.push({ persona_id, contacto_id: ids[0] });
   }
   return vinculos;
 }

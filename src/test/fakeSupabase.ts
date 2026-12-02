@@ -96,6 +96,12 @@ export function crearFakeSupabase(inicial: Record<string, Row[]> = {}, tablas: R
       this.filtros.push((r) => (leer(r, col) ?? null) === v);
       return this;
     }
+    /** Only `.not(col, "is", value)` is needed so far. */
+    not(col: string, op: string, v: unknown) {
+      if (op !== "is") throw new Error(`fakeSupabase: not(${op}) no soportado`);
+      this.filtros.push((r) => (leer(r, col) ?? null) !== v);
+      return this;
+    }
     lt(col: string, v: string | number) {
       this.filtros.push((r) => (leer(r, col) as string | number) < v);
       return this;

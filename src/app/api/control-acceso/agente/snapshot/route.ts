@@ -71,7 +71,7 @@ export async function POST(request: Request) {
       }
     }
 
-    // Automatic Agenda links (exact, unique name among active contacts).
+    // Automatic Agenda links (unambiguous name match, see vincularPorNombre).
     const sinVincular = await todas<{ n3k_id: number; nombre: string; contacto_id: string | null; vinculo: "auto" | "manual" | null }>((d, h) =>
       admin.from("acc_personas").select("n3k_id, nombre, contacto_id, vinculo").is("contacto_id", null).order("n3k_id").range(d, h),
     );
@@ -80,9 +80,23 @@ export async function POST(request: Request) {
       const contactos = await todas<{ id: string; first_name: string | null; last_name: string | null }>((d, h) =>
         admin.from("contacts").select("id, first_name, last_name").eq("status", "active").order("id").range(d, h),
       );
+      // Contacts already linked to someone are never offered again.
+      const ocupados = new Set(
+        (
+          await todas<{ contacto_id: string | null }>((d, h) =>
+            admin.from("acc_personas").select("contacto_id").not("contacto_id", "is", null).order("n3k_id").range(d, h),
+          )
+        ).map((p) => p.contacto_id),
+      );
       const vinculos = vincularPorNombre(
         candidatas,
-        contactos.map((c) => ({ id: c.id, nombre: `${c.first_name ?? ""} ${c.last_name ?? ""}` })),
+        contactos.map((c) => ({
+          id: c.id,
+          nombre: `${c.first_name ?? ""} ${c.last_name ?? ""}`,
+          nombres: c.first_name,
+          apellidos: c.last_name,
+          ocupado: ocupados.has(c.id),
+        })),
       );
       for (const v of vinculos) {
         await admin.from("acc_personas").update({ contacto_id: v.contacto_id, vinculo: "auto" }).eq("n3k_id", v.persona_id).is("contacto_id", null);
