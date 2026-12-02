@@ -76,6 +76,7 @@ export default async function AppLayout({
           // Publishers of free articles (Fase C) may have only "Agregar".
           permissions.get("venta_activos")?.can_add,
       )}
+      canViewCarnetizacion={Boolean(permissions.get("carnetizacion")?.can_view)}
       onLogout={logout}
     >
       <PushNotificationManager />

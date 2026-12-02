@@ -73,6 +73,14 @@ describe("Sidebar", () => {
     expect(screen.getByRole("link", { name: "Venta de activos" }).getAttribute("href")).toBe("/venta-activos");
   });
 
+  it("shows Carnetización (Gestión Humana) only with its permission", () => {
+    const { unmount } = render(<Sidebar email="ana@example.com" {...PERMISOS} onLogout={vi.fn()} />);
+    expect(screen.queryByRole("link", { name: "Carnetización" })).not.toBeInTheDocument();
+    unmount();
+    render(<Sidebar email="ana@example.com" {...PERMISOS} canViewCarnetizacion onLogout={vi.fn()} />);
+    expect(screen.getByRole("link", { name: "Carnetización" }).getAttribute("href")).toBe("/carnetizacion");
+  });
+
   it("picks the most specific link when several match", () => {
     pathname = "/solicitudes/goservices/123";
     render(<Sidebar email="ana@example.com" {...PERMISOS} onLogout={vi.fn()} />);

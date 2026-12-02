@@ -15,6 +15,7 @@ import {
   Fingerprint,
   GraduationCap,
   HardHat,
+  IdCard,
   Inbox,
   Repeat,
   LayoutGrid,
@@ -184,6 +185,7 @@ export function Sidebar({
   canViewInventarioTi = false,
   canAuthorizeInventarioTi = false,
   canViewVentaActivos = false,
+  canViewCarnetizacion = false,
   onLogout,
   onNavigate,
 }: {
@@ -215,6 +217,8 @@ export function Sidebar({
   canAuthorizeInventarioTi?: boolean;
   /** Venta de activos a empleados: any of Ver / Editar / Autorizar on venta_activos. */
   canViewVentaActivos?: boolean;
+  /** Carnetización (Gestión Humana): "Ver" on carnetizacion. */
+  canViewCarnetizacion?: boolean;
   onLogout: () => Promise<void>;
   onNavigate?: () => void;
 }) {
@@ -331,8 +335,14 @@ export function Sidebar({
       : []),
   ];
 
+  // Gestión Humana's ID badges: next to the Agenda they're printed from.
+  const carnetizacionLinks: NavLink[] = canViewCarnetizacion
+    ? [{ href: "/carnetizacion", label: "Carnetización", icon: IdCard }]
+    : [];
+
   const current = activeHref(pathname ?? "", [
     ...mainLinksBeforeMaintenance,
+    ...carnetizacionLinks,
     ...mantenimientosLinks,
     ...mainLinksAfterMaintenance,
     ...suministrosSubLinks,
@@ -396,6 +406,7 @@ export function Sidebar({
         <nav className="space-y-0.5" aria-label="Menú principal">
           {sectionLabel("Módulos")}
           {mainLinksBeforeMaintenance.map(renderLink)}
+          {carnetizacionLinks.map(renderLink)}
           <FlyoutNavGroup
             label="Mantenimientos"
             icon={Wrench}
