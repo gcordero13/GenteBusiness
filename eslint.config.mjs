@@ -12,6 +12,11 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // C# door-access agent (bin/obj/publish are huge and not JS).
+    "access-agent/**",
+    // Attendance agent (own toolchain) and local git worktrees.
+    "attendance-agent/**",
+    ".worktrees/**",
   ]),
 ]);
 

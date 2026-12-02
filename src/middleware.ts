@@ -39,6 +39,8 @@ export async function middleware(request: NextRequest) {
     // Public check behind the Aprendizaje certificate's QR.
     request.nextUrl.pathname.startsWith("/certificados/") ||
     request.nextUrl.pathname.startsWith("/api/attendance") ||
+    // The door-access agent on the N3000 server; each route checks `Bearer $ACCESS_AGENT_SECRET`.
+    request.nextUrl.pathname.startsWith("/api/control-acceso/agente/") ||
     // Vercel crons carry no session; each route checks `Bearer $CRON_SECRET`.
     request.nextUrl.pathname.startsWith("/api/cron/");
 

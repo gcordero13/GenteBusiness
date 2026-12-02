@@ -21,6 +21,6 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
     globals: true,
-    exclude: [...configDefaults.exclude, "**/.worktrees/**", "attendance-agent/**"],
+    exclude: [...configDefaults.exclude, "**/.worktrees/**", "attendance-agent/**", "access-agent/**"],
   },
 });

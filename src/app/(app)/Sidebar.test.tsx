@@ -73,12 +73,29 @@ describe("Sidebar", () => {
     expect(screen.getByRole("link", { name: "Venta de activos" }).getAttribute("href")).toBe("/venta-activos");
   });
 
-  it("shows Carnetización (Gestión Humana) only with its permission", () => {
+  it("groups Carnetización and Control de acceso under Gestión Humana, each with its permission", () => {
     const { unmount } = render(<Sidebar email="ana@example.com" {...PERMISOS} onLogout={vi.fn()} />);
-    expect(screen.queryByRole("link", { name: "Carnetización" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Gestión Humana" })).not.toBeInTheDocument();
     unmount();
-    render(<Sidebar email="ana@example.com" {...PERMISOS} canViewCarnetizacion onLogout={vi.fn()} />);
+
+    const segundo = render(<Sidebar email="ana@example.com" {...PERMISOS} canViewCarnetizacion onLogout={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Gestión Humana" }));
     expect(screen.getByRole("link", { name: "Carnetización" }).getAttribute("href")).toBe("/carnetizacion");
+    expect(screen.queryByRole("link", { name: "Control de acceso" })).not.toBeInTheDocument();
+    segundo.unmount();
+
+    render(<Sidebar email="ana@example.com" {...PERMISOS} canViewControlAcceso onLogout={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Gestión Humana" }));
+    expect(screen.getByRole("link", { name: "Control de acceso" }).getAttribute("href")).toBe("/control-acceso");
+    expect(screen.queryByRole("link", { name: "Carnetización" })).not.toBeInTheDocument();
+  });
+
+  it("highlights Gestión Humana on its pages", () => {
+    pathname = "/control-acceso";
+    render(<Sidebar email="ana@example.com" {...PERMISOS} canViewCarnetizacion canViewControlAcceso onLogout={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Gestión Humana" }).className).toContain("text-[#7FE3E1]");
+    fireEvent.click(screen.getByRole("button", { name: "Gestión Humana" }));
+    expect(screen.getByRole("link", { name: "Control de acceso" }).getAttribute("aria-current")).toBe("page");
   });
 
   it("picks the most specific link when several match", () => {

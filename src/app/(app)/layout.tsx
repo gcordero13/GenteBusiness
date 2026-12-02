@@ -77,6 +77,7 @@ export default async function AppLayout({
           permissions.get("venta_activos")?.can_add,
       )}
       canViewCarnetizacion={Boolean(permissions.get("carnetizacion")?.can_view)}
+      canViewControlAcceso={Boolean(permissions.get("control_acceso")?.can_view)}
       onLogout={logout}
     >
       <PushNotificationManager />

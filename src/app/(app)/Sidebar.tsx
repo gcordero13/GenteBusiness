@@ -7,6 +7,7 @@ import {
   Monitor,
   Building2,
   CalendarClock,
+  DoorOpen,
   ChevronRight,
   ClipboardList,
   Clock,
@@ -36,6 +37,7 @@ import {
   Truck,
   UserCircle,
   Users,
+  UsersRound,
   Wrench,
 } from "lucide-react";
 import Link from "next/link";
@@ -186,6 +188,7 @@ export function Sidebar({
   canAuthorizeInventarioTi = false,
   canViewVentaActivos = false,
   canViewCarnetizacion = false,
+  canViewControlAcceso = false,
   onLogout,
   onNavigate,
 }: {
@@ -219,6 +222,8 @@ export function Sidebar({
   canViewVentaActivos?: boolean;
   /** Carnetización (Gestión Humana): "Ver" on carnetizacion. */
   canViewCarnetizacion?: boolean;
+  /** Control de acceso (Gestión Humana, doors through N3000): "Ver" on control_acceso. */
+  canViewControlAcceso?: boolean;
   onLogout: () => Promise<void>;
   onNavigate?: () => void;
 }) {
@@ -335,14 +340,16 @@ export function Sidebar({
       : []),
   ];
 
-  // Gestión Humana's ID badges: next to the Agenda they're printed from.
-  const carnetizacionLinks: NavLink[] = canViewCarnetizacion
-    ? [{ href: "/carnetizacion", label: "Carnetización", icon: IdCard }]
-    : [];
+  // Gestión Humana's own modules (user, 2026-12-02): one group, next to the
+  // Agenda, ready for the next HR functions.
+  const gestionHumanaLinks: NavLink[] = [
+    ...(canViewCarnetizacion ? [{ href: "/carnetizacion", label: "Carnetización", icon: IdCard }] : []),
+    ...(canViewControlAcceso ? [{ href: "/control-acceso", label: "Control de acceso", icon: DoorOpen }] : []),
+  ];
 
   const current = activeHref(pathname ?? "", [
     ...mainLinksBeforeMaintenance,
-    ...carnetizacionLinks,
+    ...gestionHumanaLinks,
     ...mantenimientosLinks,
     ...mainLinksAfterMaintenance,
     ...suministrosSubLinks,
@@ -406,7 +413,14 @@ export function Sidebar({
         <nav className="space-y-0.5" aria-label="Menú principal">
           {sectionLabel("Módulos")}
           {mainLinksBeforeMaintenance.map(renderLink)}
-          {carnetizacionLinks.map(renderLink)}
+          <FlyoutNavGroup
+            label="Gestión Humana"
+            icon={UsersRound}
+            links={gestionHumanaLinks}
+            collapsed={collapsed}
+            onNavigate={onNavigate}
+            current={current}
+          />
           <FlyoutNavGroup
             label="Mantenimientos"
             icon={Wrench}
