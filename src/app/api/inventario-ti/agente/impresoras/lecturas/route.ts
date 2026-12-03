@@ -13,8 +13,8 @@ import { isAuthorizedAccessAgent } from "@/app/api/control-acceso/auth";
 // are ignored (deleted since the agent got the list).
 //
 // Cartridge changes (2026-12-03): the supplies as they were BEFORE this
-// reading are read first; a toner / ink / drum that went from ≤ 40 % to
-// ≥ 90 % was replaced, so inv_registrar_cambio_toner records the change and
+// reading are read first; a toner / ink / drum that went from ≤ 70 % to
+// ≥ 95 % was replaced, so inv_registrar_cambio_toner records the change and
 // takes 1 unit of its linked stock item out of the warehouse (or marks it
 // "sin existencia"). A change of the same supply within 6 h is a re-posted
 // reading and is skipped here and again inside the function. Supplies are

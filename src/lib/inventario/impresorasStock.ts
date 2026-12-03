@@ -6,10 +6,10 @@ import type { CambioToner, Impresora, Suministro, TipoSuministro, TonerStock, Zo
 // (LOW → FULL) that takes one unit out of the warehouse, and the zones view.
 // Pure: the agent route, the server actions and the screen share it.
 
-/** A supply at or under this % before... */
-export const CAMBIO_ANTES_MAX = 40;
+/** A supply at or under this % before... (user 2026-12-03: "menor a 70 % y sube a 100 %") */
+export const CAMBIO_ANTES_MAX = 70;
 /** ...and at or over this % now was replaced: a cartridge change. */
-export const CAMBIO_DESPUES_MIN = 90;
+export const CAMBIO_DESPUES_MIN = 95;
 /** A change of the same printer + supply within this many hours is the same one (a reading posted again). */
 export const HORAS_VENTANA_CAMBIO = 6;
 /** Only cartridges are replaced from the warehouse; waste boxes and others are not. */
@@ -28,7 +28,7 @@ export interface CambioDetectado {
   despues: number;
 }
 
-/** LOW → FULL on a cartridge: ≤ 40 % before and ≥ 90 % now, both known. */
+/** LOW → FULL on a cartridge: ≤ 70 % before and ≥ 95 % now, both known. */
 export function esCambioDeCartucho(antes: { porcentaje: number | null } | null | undefined, ahora: { tipo: TipoSuministro; porcentaje: number | null }): boolean {
   if (!TIPOS_CON_CAMBIO.includes(ahora.tipo)) return false;
   if (!antes || antes.porcentaje === null || antes.porcentaje === undefined || ahora.porcentaje === null || ahora.porcentaje === undefined) return false;

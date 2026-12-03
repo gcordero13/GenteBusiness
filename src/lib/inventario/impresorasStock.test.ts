@@ -21,19 +21,19 @@ import {
 } from "./impresorasStock";
 
 describe("cartridge change rule", () => {
-  it("uses ≤ 40 % before and ≥ 90 % after", () => {
-    expect(CAMBIO_ANTES_MAX).toBe(40);
-    expect(CAMBIO_DESPUES_MIN).toBe(90);
+  it("uses ≤ 70 % before and ≥ 95 % after", () => {
+    expect(CAMBIO_ANTES_MAX).toBe(70);
+    expect(CAMBIO_DESPUES_MIN).toBe(95);
     expect(HORAS_VENTANA_CAMBIO).toBe(6);
   });
 
   it("is a change only LOW → FULL on toner, ink and drums", () => {
-    expect(esCambioDeCartucho({ porcentaje: 40 }, { tipo: "toner", porcentaje: 90 })).toBe(true);
+    expect(esCambioDeCartucho({ porcentaje: 70 }, { tipo: "toner", porcentaje: 95 })).toBe(true);
     expect(esCambioDeCartucho({ porcentaje: 3 }, { tipo: "tinta", porcentaje: 100 })).toBe(true);
     expect(esCambioDeCartucho({ porcentaje: 0 }, { tipo: "tambor", porcentaje: 95 })).toBe(true);
     // Thresholds are inclusive on both sides, nothing beyond them.
-    expect(esCambioDeCartucho({ porcentaje: 41 }, { tipo: "toner", porcentaje: 100 })).toBe(false);
-    expect(esCambioDeCartucho({ porcentaje: 10 }, { tipo: "toner", porcentaje: 89 })).toBe(false);
+    expect(esCambioDeCartucho({ porcentaje: 71 }, { tipo: "toner", porcentaje: 100 })).toBe(false);
+    expect(esCambioDeCartucho({ porcentaje: 10 }, { tipo: "toner", porcentaje: 94 })).toBe(false);
     // Waste boxes and others are never taken from the warehouse.
     expect(esCambioDeCartucho({ porcentaje: 5 }, { tipo: "residuos", porcentaje: 100 })).toBe(false);
     expect(esCambioDeCartucho({ porcentaje: 5 }, { tipo: "otro", porcentaje: 100 })).toBe(false);
@@ -47,7 +47,7 @@ describe("cartridge change rule", () => {
     const antes = [
       { indice: 1, porcentaje: 8 },
       { indice: 2, porcentaje: 35 },
-      { indice: 3, porcentaje: 60 },
+      { indice: 3, porcentaje: 80 },
       { indice: 4, porcentaje: 2 },
     ];
     const ahora = [

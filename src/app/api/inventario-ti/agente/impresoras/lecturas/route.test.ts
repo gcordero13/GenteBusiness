@@ -203,7 +203,7 @@ describe("cartridge changes (toner in the warehouse)", () => {
   it("does nothing when no cartridge went from low to full (waste boxes never count)", async () => {
     await llamar({ lecturas: [lectura(85, 31, 100)] });
     expect(rpcs()).toHaveLength(0);
-    fake.db.inv_impresora_suministros[0].porcentaje = 45;
+    fake.db.inv_impresora_suministros[0].porcentaje = 75;
     await llamar({ lecturas: [lectura(100, 31)] });
     expect(rpcs()).toHaveLength(0);
   });
