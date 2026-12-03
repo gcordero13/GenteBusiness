@@ -4,10 +4,13 @@
 // upsert / delete with eq, neq, in, is, ilike, lt, lte, gt, gte, order, limit,
 // range, maybeSingle, single and `.select()` after a write. Columns written
 // "a->>b" read a JSON field as text, like PostgREST. Selected columns are
-// ignored (whole rows come back).
+// ignored (whole rows come back). `rpc(fn, args)` is recorded in
+// `operaciones` (op "rpc", tabla = the function) and answered by the handler
+// given with `alLlamar` (it can read and change `db`), else `{ data: null }`.
 
 type Row = Record<string, unknown>;
-type Op = "select" | "insert" | "update" | "upsert" | "delete";
+type Op = "select" | "insert" | "update" | "upsert" | "delete" | "rpc";
+type Resultado = { data: unknown; error: { message: string } | null; count: number | null };
 
 export interface TablaFake {
   /** Primary key columns (for upsert without onConflict). */
@@ -36,6 +39,7 @@ export function crearFakeSupabase(inicial: Record<string, Row[]> = {}, tablas: R
   for (const [t, filas] of Object.entries(inicial)) db[t] = filas.map((f) => ({ ...f }));
   const operaciones: Operacion[] = [];
   const fallos = new Map<string, string>();
+  const funciones = new Map<string, (args: Row, db: Record<string, Row[]>) => unknown>();
   const tabla = (t: string) => (db[t] ??= []);
 
   class Query implements PromiseLike<{ data: unknown; error: { message: string } | null; count: number | null }> {
@@ -226,11 +230,24 @@ export function crearFakeSupabase(inicial: Record<string, Row[]> = {}, tablas: R
   return {
     db,
     operaciones,
-    /** Makes every `op` on `tabla` fail with `mensaje`. */
+    /** Makes every `op` on `tabla` fail with `mensaje` (op "rpc": the function named `t`). */
     fallar(t: string, op: Op, mensaje = "fallo simulado") {
       fallos.set(`${t}:${op}`, mensaje);
     },
+    /** What `rpc(nombre, args)` answers: the handler's return value is `data`. */
+    alLlamar(nombre: string, fn: (args: Row, db: Record<string, Row[]>) => unknown) {
+      funciones.set(nombre, fn);
+    },
     from: (t: string) => new Query(t),
+    rpc(nombre: string, args: Row = {}): PromiseLike<Resultado> {
+      return Promise.resolve().then((): Resultado => {
+        operaciones.push({ tabla: nombre, op: "rpc", valores: args });
+        const fallo = fallos.get(`${nombre}:rpc`);
+        if (fallo) return { data: null, error: { message: fallo }, count: null };
+        const fn = funciones.get(nombre);
+        return { data: fn ? fn(args, db) : null, error: null, count: null };
+      });
+    },
   };
 }
 

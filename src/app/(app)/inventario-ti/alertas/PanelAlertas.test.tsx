@@ -126,6 +126,26 @@ describe("PanelAlertas", () => {
     expect(onCambiarTab).toHaveBeenCalledWith("impresoras");
   });
 
+  it("shows an exit without stock with its call to action and goes to Impresoras", async () => {
+    vi.mocked(cargarAlertas).mockResolvedValue([
+      {
+        id: "sin_existencia:cam-1",
+        tipo: "sin_existencia",
+        titulo: "Salida sin existencia · RICOH IM C300",
+        detalle: "Cyan Toner · cambio del 3 dic · no había unidades en el almacén",
+        destino: { tipo: "tab", tab: "impresoras" },
+        urgente: false,
+        accion: "Registrar entrada",
+      },
+    ]);
+    const onCambiarTab = vi.fn();
+    render(<PanelAlertas permisos={ti} onCambiarTab={onCambiarTab} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Alertas, 1 pendientes" }));
+    const panel = await screen.findByRole("dialog", { name: "Alertas (1)" });
+    fireEvent.click(within(panel).getByRole("button", { name: /Salida sin existencia · RICOH IM C300.*Registrar entrada/ }));
+    expect(onCambiarTab).toHaveBeenCalledWith("impresoras");
+  });
+
   it("isn't shown to read-only users", () => {
     render(<PanelAlertas permisos={{ ...ti, editar: false }} onCambiarTab={vi.fn()} />);
     expect(screen.queryByRole("button", { name: /Alertas/ })).not.toBeInTheDocument();

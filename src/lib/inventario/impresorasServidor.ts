@@ -3,12 +3,14 @@ import type { createAdminClient } from "@/lib/supabase/admin";
 import {
   COTIZACION_ABIERTA,
   type ColorSuministro,
+  type CambioToner,
   type Cotizacion,
   type EstadoCotizacion,
   type Impresora,
   type ItemCotizacion,
   type Suministro,
   type TipoSuministro,
+  type TonerStock,
 } from "./impresoras";
 
 // Reading the monitored printers with the service role, shared by the
@@ -52,6 +54,8 @@ interface SuministroRow {
   porcentaje: number | null;
   nivel: number | null;
   capacidad: number | null;
+  /** Missing before migration 20261203110000. */
+  stock_item_id?: string | null;
 }
 
 interface CotizacionRow {
@@ -110,7 +114,8 @@ export async function leerImpresoras(admin: Admin, opciones: { soloActivas?: boo
       "id",
       ids,
     ),
-    porIds<SuministroRow>(admin, "inv_impresora_suministros", "activo_id, indice, nombre, tipo, color, porcentaje, nivel, capacidad", "activo_id", ids),
+    // "*": stock_item_id only exists after migration 20261203110000.
+    porIds<SuministroRow>(admin, "inv_impresora_suministros", "*", "activo_id", ids),
   ]);
   const activoDe = new Map(activos.map((a) => [a.id, a]));
 
@@ -127,7 +132,16 @@ export async function leerImpresoras(admin: Admin, opciones: { soloActivas?: boo
   const suministrosDe = new Map<string, Suministro[]>();
   for (const s of suministros) {
     const lista = suministrosDe.get(s.activo_id) ?? [];
-    lista.push({ indice: s.indice, nombre: s.nombre, tipo: s.tipo, color: s.color, porcentaje: s.porcentaje, nivel: s.nivel, capacidad: s.capacidad });
+    lista.push({
+      indice: s.indice,
+      nombre: s.nombre,
+      tipo: s.tipo,
+      color: s.color,
+      porcentaje: s.porcentaje,
+      nivel: s.nivel,
+      capacidad: s.capacidad,
+      stockItemId: s.stock_item_id ?? null,
+    });
     suministrosDe.set(s.activo_id, lista);
   }
 
@@ -215,4 +229,95 @@ export async function leerCotizacionesAbiertas(admin: Admin): Promise<{ estado: 
   const { data, error } = await admin.from("inv_cotizaciones").select("estado, items").in("estado", COTIZACION_ABIERTA);
   if (error) throw error;
   return ((data ?? []) as { estado: EstadoCotizacion; items: ItemCotizacion[] | null }[]).map((c) => ({ estado: c.estado, items: Array.isArray(c.items) ? c.items : [] }));
+}
+
+// ── Warehouse toner and cartridge changes (2026-12-03) ───────────────────
+
+interface CambioRow {
+  id: string;
+  activo_id: string;
+  suministro_indice: number;
+  suministro: string;
+  stock_item_id: string | null;
+  porcentaje_antes: number | null;
+  porcentaje_despues: number | null;
+  contador_paginas: number | string | null;
+  paginas_rendidas: number | string | null;
+  detectado_at: string;
+  movimiento_id: string | null;
+  sin_existencia: boolean;
+  regularizado_at: string | null;
+}
+
+export const CAMBIO_SELECT =
+  "id, activo_id, suministro_indice, suministro, stock_item_id, porcentaje_antes, porcentaje_despues, contador_paginas, paginas_rendidas, detectado_at, movimiento_id, sin_existencia, regularizado_at";
+
+const numeroONulo = (v: number | string | null | undefined) => (v === null || v === undefined ? null : Number(v));
+
+export const aCambio = (r: CambioRow): CambioToner => ({
+  id: r.id,
+  activoId: r.activo_id,
+  indice: r.suministro_indice,
+  suministro: r.suministro,
+  stockItemId: r.stock_item_id,
+  porcentajeAntes: r.porcentaje_antes,
+  porcentajeDespues: r.porcentaje_despues,
+  contadorPaginas: numeroONulo(r.contador_paginas),
+  paginasRendidas: numeroONulo(r.paginas_rendidas),
+  detectadoAt: r.detectado_at,
+  movimientoId: r.movimiento_id,
+  sinExistencia: Boolean(r.sin_existencia),
+  regularizadoAt: r.regularizado_at,
+});
+
+/**
+ * The latest cartridge changes (newest first) plus every exit still without
+ * stock, however old. Empty when the table doesn't exist yet (migration
+ * 20261203110000 not run), so the tab keeps working.
+ */
+export async function leerCambios(admin: Admin, recientes = 300): Promise<CambioToner[]> {
+  try {
+    const [ultimos, pendientes] = await Promise.all([
+      admin.from("inv_impresora_cambios").select(CAMBIO_SELECT).order("detectado_at", { ascending: false }).limit(recientes),
+      admin.from("inv_impresora_cambios").select(CAMBIO_SELECT).eq("sin_existencia", true).is("regularizado_at", null).order("detectado_at", { ascending: false }),
+    ]);
+    if (ultimos.error || pendientes.error) return [];
+    const porId = new Map<string, CambioRow>();
+    for (const r of [...((ultimos.data ?? []) as unknown as CambioRow[]), ...((pendientes.data ?? []) as unknown as CambioRow[])]) porId.set(r.id, r);
+    return [...porId.values()].sort((a, b) => b.detectado_at.localeCompare(a.detectado_at)).map(aCambio);
+  } catch {
+    return [];
+  }
+}
+
+/** Every warehouse consumable (toner, ink, drums… — active or not, the screen filters). */
+export async function leerStockToner(admin: Admin): Promise<TonerStock[]> {
+  const { data, error } = await admin.from("inv_stock_items").select("id, nombre, modelo, compatible_con, total, minimo, activo").eq("tipo", "consumible").order("nombre");
+  if (error) return [];
+  return ((data ?? []) as { id: string; nombre: string; modelo: string | null; compatible_con: string | null; total: number; minimo: number; activo: boolean }[]).map((r) => ({
+    id: r.id,
+    nombre: r.nombre,
+    modelo: r.modelo,
+    compatibleCon: r.compatible_con,
+    total: r.total,
+    minimo: r.minimo,
+    activo: r.activo,
+  }));
+}
+
+/** The printer supplies linked to each stock item ("which printers use it"), for the Consumibles tab. */
+export async function usosDeStock(admin: Admin, itemIds: string[]): Promise<{ itemId: string; activoId: string; impresora: string; suministro: string }[]> {
+  if (itemIds.length === 0) return [];
+  try {
+    const suministros = await porIds<{ activo_id: string; indice: number; nombre: string; stock_item_id: string | null }>(admin, "inv_impresora_suministros", "*", "stock_item_id", itemIds);
+    if (suministros.length === 0) return [];
+    const activos = await porIds<{ id: string; nombre: string }>(admin, "inv_activos", "id, nombre", "id", unicos(suministros.map((s) => s.activo_id)));
+    const nombre = new Map(activos.map((a) => [a.id, a.nombre]));
+    return suministros
+      .filter((s) => s.stock_item_id)
+      .map((s) => ({ itemId: s.stock_item_id as string, activoId: s.activo_id, impresora: nombre.get(s.activo_id) ?? "Impresora", suministro: s.nombre }))
+      .sort((a, b) => a.impresora.localeCompare(b.impresora, "es"));
+  } catch {
+    return [];
+  }
 }

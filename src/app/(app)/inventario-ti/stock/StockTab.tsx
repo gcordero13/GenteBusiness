@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Plus, Search } from "lucide-react";
+import { Plus, Printer, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { sinAcentos } from "@/lib/inventario/lista";
@@ -89,6 +89,16 @@ export function StockTab({ tipo, permisos, contactos }: PropsPestanaCostos & { t
   const t = TIPOS_STOCK[tipo];
   const esAccesorio = tipo === "accesorio";
   const asignados = useMemo(() => asignadosPorItem(datos?.asignaciones ?? []), [datos]);
+  // Toner: the printers that use each item (Impresoras, 2026-12-03).
+  const impresorasDe = useMemo(() => {
+    const m = new Map<string, string[]>();
+    for (const u of datos?.usos ?? []) {
+      const lista = m.get(u.itemId) ?? [];
+      if (!lista.includes(u.impresora)) lista.push(u.impresora);
+      m.set(u.itemId, lista);
+    }
+    return m;
+  }, [datos]);
 
   const filas = useMemo(() => {
     const texto = sinAcentos(q.trim());
@@ -98,9 +108,10 @@ export function StockTab({ tipo, permisos, contactos }: PropsPestanaCostos & { t
       .filter(
         (f) =>
           (!soloBajo || f.e.nivel !== "ok") &&
-          (!texto || sinAcentos(`${f.item.nombre} ${f.item.modelo ?? ""} ${f.item.compatibleCon ?? ""} ${f.item.categoria ?? ""}`).includes(texto)),
+          (!texto ||
+            sinAcentos(`${f.item.nombre} ${f.item.modelo ?? ""} ${f.item.compatibleCon ?? ""} ${f.item.categoria ?? ""} ${(impresorasDe.get(f.item.id) ?? []).join(" ")}`).includes(texto)),
       );
-  }, [datos, asignados, q, soloBajo, inactivos]);
+  }, [datos, asignados, q, soloBajo, inactivos, impresorasDe]);
 
   if (datos === undefined) return <p className="text-sm text-muted-foreground">Cargando {t.plural.toLowerCase()}…</p>;
   if (datos === null) return <p className="text-sm text-muted-foreground">No tienes acceso a los {t.plural.toLowerCase()}.</p>;
@@ -180,6 +191,7 @@ export function StockTab({ tipo, permisos, contactos }: PropsPestanaCostos & { t
             )}
             {filas.map(({ item: i, asignados: n, e }) => {
               const sub = esAccesorio ? i.modelo : i.compatibleCon && `Compatible con ${i.compatibleCon}`;
+              const usan = esAccesorio ? [] : (impresorasDe.get(i.id) ?? []);
               return (
                 <tr key={i.id} className={cn("cursor-pointer hover:bg-muted/40", !i.activo && "opacity-60")} onClick={() => setAbiertoId(i.id)}>
                   <td className="px-3 py-2.5">
@@ -191,6 +203,15 @@ export function StockTab({ tipo, permisos, contactos }: PropsPestanaCostos & { t
                       {!i.activo && <span className="ml-1.5 text-xs font-normal text-muted-foreground">(inactivo)</span>}
                     </button>
                     <p className="text-xs text-muted-foreground">{sub || i.categoria || "—"}</p>
+                    {usan.length > 0 && (
+                      <p className="mt-0.5 flex items-center gap-1 text-xs text-[#036E6C] dark:text-[#5FD6D4]" title={usan.join(", ")}>
+                        <Printer className="size-3 shrink-0" aria-hidden />
+                        <span className="truncate">
+                          Lo usa{usan.length === 1 ? "" : "n"}: {usan.slice(0, 2).join(", ")}
+                          {usan.length > 2 ? ` y ${usan.length - 2} más` : ""}
+                        </span>
+                      </p>
+                    )}
                   </td>
                   {esAccesorio ? (
                     <>

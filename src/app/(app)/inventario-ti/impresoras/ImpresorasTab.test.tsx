@@ -15,6 +15,10 @@ const acciones = vi.hoisted(() => ({
   desactivarProveedor: vi.fn(),
   crearCotizacion: vi.fn(),
   cambiarEstadoCotizacion: vi.fn(),
+  vincularStock: vi.fn(),
+  crearTonerAlmacen: vi.fn(),
+  registrarEntradaFaltante: vi.fn(),
+  guardarZonaImpresoras: vi.fn(),
 }));
 
 vi.mock("./actions", () => acciones);
@@ -152,5 +156,163 @@ describe("ImpresorasTab", () => {
     fireEvent.change(within(dialogo).getByPlaceholderText("0.00"), { target: { value: "4,850.50" } });
     fireEvent.click(within(dialogo).getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(acciones.cambiarEstadoCotizacion).toHaveBeenCalledWith("cot-1", "cotizada", 4850.5, "DOP", ""));
+  });
+});
+
+describe("ImpresorasTab · toner in the warehouse", () => {
+  async function abrirPanel(nombre = "RICOH IM C300") {
+    const tarjeta = await screen.findByRole("article", { name: nombre });
+    fireEvent.click(within(tarjeta).getByRole("button", { name: nombre }));
+    return screen.findByRole("dialog", { name: nombre });
+  }
+
+  it("shows the linked toner of each cartridge with its units and links another item", async () => {
+    acciones.vincularStock.mockResolvedValue({});
+    pintar();
+    const panel = await abrirPanel();
+    expect(within(panel).getAllByText("Tóner negro RICOH IM C300")[0]).toBeInTheDocument();
+    expect(within(panel).getByText("3 disponibles")).toBeInTheDocument();
+    expect(within(panel).getByText("Sin existencia")).toBeInTheDocument();
+    // The waste bottle is never linked.
+    expect(within(panel).queryByRole("combobox", { name: "Tóner en almacén de Waste Toner Bottle" })).toBeNull();
+
+    const select = within(panel).getByRole("combobox", { name: "Tóner en almacén de Magenta Toner" });
+    // Compatible with the printer's model first.
+    expect(within(select).getByRole("group", { name: "Compatibles con RICOH IM C300" })).toBeInTheDocument();
+    fireEvent.change(select, { target: { value: "stk-1" } });
+    await waitFor(() => expect(acciones.vincularStock).toHaveBeenCalledWith("imp-1", 3, "stk-1"));
+    await waitFor(() => expect(acciones.cargarImpresoras).toHaveBeenCalledTimes(2));
+  });
+
+  it("registers a toner in the warehouse from a supply and links it", async () => {
+    acciones.crearTonerAlmacen.mockResolvedValue({ id: "stk-9" });
+    pintar();
+    const panel = await abrirPanel();
+    fireEvent.click(within(panel).getAllByRole("button", { name: "Registrar tóner en almacén" })[2]);
+    const dialogo = await screen.findByRole("dialog", { name: "Registrar tóner en almacén" });
+    expect(within(dialogo).getByDisplayValue("Magenta Toner")).toBeInTheDocument();
+    expect(within(dialogo).getByDisplayValue("RICOH IM C300")).toBeInTheDocument();
+    fireEvent.change(within(dialogo).getByPlaceholderText("Ej. CF226A"), { target: { value: "842382" } });
+    fireEvent.change(within(dialogo).getByRole("spinbutton", { name: "Unidades en almacén" }), { target: { value: "2" } });
+    fireEvent.change(within(dialogo).getByPlaceholderText("Opcional"), { target: { value: "5,200" } });
+    fireEvent.click(within(dialogo).getByRole("button", { name: "Registrar y vincular" }));
+    await waitFor(() =>
+      expect(acciones.crearTonerAlmacen).toHaveBeenCalledWith("imp-1", 3, {
+        nombre: "Magenta Toner",
+        modelo: "842382",
+        compatibleCon: "RICOH IM C300",
+        total: 2,
+        minimo: 1,
+        costoUnitario: 5200,
+        moneda: "DOP",
+      }),
+    );
+  });
+
+  it("lists the printer's cartridge changes with pages yielded and the warehouse exit", async () => {
+    acciones.registrarEntradaFaltante.mockResolvedValue({});
+    pintar();
+    const panel = await abrirPanel();
+    const historial = within(panel).getByRole("region", { name: "Cambios de tóner" });
+    const filas = within(historial).getAllByRole("listitem");
+    expect(filas).toHaveLength(4);
+    expect(within(filas[1]).getByText(/8,420 págs\. con el anterior/)).toBeInTheDocument();
+    expect(within(filas[1]).getByText("Salida del almacén")).toBeInTheDocument();
+    expect(within(filas[2]).getByText("Entrada registrada")).toBeInTheDocument();
+
+    // The pending one: register the entry that was missing.
+    fireEvent.click(within(filas[0]).getByRole("button", { name: "Registrar entrada" }));
+    expect(within(filas[0]).getByText(/La existencia no cambia/)).toBeInTheDocument();
+    fireEvent.click(within(filas[0]).getByRole("button", { name: "Confirmar entrada" }));
+    await waitFor(() => expect(acciones.registrarEntradaFaltante).toHaveBeenCalledWith("cam-1", null));
+  });
+
+  it("shows the exits without stock in the tab; an unlinked one asks for the item first", async () => {
+    acciones.registrarEntradaFaltante.mockResolvedValue({});
+    pintar();
+    const seccion = await screen.findByRole("region", { name: "Salidas sin existencia" });
+    expect(within(seccion).getByText("2 salidas sin existencia")).toBeInTheDocument();
+    const epson = within(seccion).getAllByRole("listitem")[1];
+    expect(within(epson).getByText(/Sin tóner vinculado/)).toBeInTheDocument();
+    fireEvent.click(within(epson).getByRole("button", { name: "Registrar entrada" }));
+    expect(within(epson).getByRole("button", { name: "Confirmar entrada" })).toBeDisabled();
+    fireEvent.change(within(epson).getByRole("combobox", { name: "Tóner del almacén para Cyan Ink T05A2" }), { target: { value: "stk-5" } });
+    fireEvent.click(within(epson).getByRole("button", { name: "Confirmar entrada" }));
+    await waitFor(() => expect(acciones.registrarEntradaFaltante).toHaveBeenCalledWith("cam-2", "stk-5"));
+  });
+
+  it("shows no warehouse writes without Editar", async () => {
+    pintar(SOLO_VER);
+    const seccion = await screen.findByRole("region", { name: "Salidas sin existencia" });
+    expect(within(seccion).queryByRole("button", { name: "Registrar entrada" })).toBeNull();
+    const panel = await abrirPanel();
+    expect(within(panel).getAllByText("Tóner negro RICOH IM C300")[0]).toBeInTheDocument();
+    expect(within(panel).queryByRole("combobox")).toBeNull();
+    expect(within(panel).queryByRole("button", { name: /Registrar/ })).toBeNull();
+  });
+});
+
+describe("ImpresorasTab · zones", () => {
+  it("lists every zone with its printers and the ones with a responsible person", async () => {
+    pintar();
+    await screen.findByRole("article", { name: "RICOH IM C300" });
+    fireEvent.click(screen.getByRole("tab", { name: /Zonas/ }));
+    const rrhh = screen.getByRole("listitem", { name: "Recursos Humanos" });
+    expect(within(rrhh).getByText("RICOH IM 430 RRHH")).toBeInTheDocument();
+    expect(within(rrhh).getByText("Piso 2")).toBeInTheDocument();
+    expect(within(screen.getByRole("listitem", { name: "Contabilidad" })).getByText("Sin impresoras en esta zona.")).toBeInTheDocument();
+    const sinZona = screen.getByRole("listitem", { name: "Sin zona" });
+    expect(within(sinZona).getByText("KEXFORD RICOH IM 430")).toBeInTheDocument();
+    expect(within(sinZona).getByText("1 con responsable")).toBeInTheDocument();
+  });
+
+  it("creates and edits zones from the Zonas view", async () => {
+    acciones.guardarZonaImpresoras.mockResolvedValue({ id: "zona-9" });
+    pintar();
+    await screen.findByRole("article", { name: "RICOH IM C300" });
+    fireEvent.click(screen.getByRole("tab", { name: /Zonas/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Nueva zona" }));
+    let dialogo = await screen.findByRole("dialog");
+    fireEvent.change(within(dialogo).getByPlaceholderText("Ej. Contabilidad"), { target: { value: "Ferretería" } });
+    fireEvent.change(within(dialogo).getByPlaceholderText("Ej. Piso 2, junto a RRHH"), { target: { value: "Almacén de la ferretería" } });
+    fireEvent.click(within(dialogo).getByRole("button", { name: "Crear zona" }));
+    await waitFor(() => expect(acciones.guardarZonaImpresoras).toHaveBeenCalledWith({ id: undefined, nombre: "Ferretería", descripcion: "Almacén de la ferretería" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Editar Tecnología" }));
+    dialogo = await screen.findByRole("dialog");
+    fireEvent.change(within(dialogo).getByDisplayValue("Tecnología"), { target: { value: "TI" } });
+    fireEvent.click(within(dialogo).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(acciones.guardarZonaImpresoras).toHaveBeenLastCalledWith({ id: "z-tec", nombre: "TI", descripcion: "" }));
+  });
+
+  it("creates a zone inline from the printer dialog and picks it", async () => {
+    acciones.guardarZonaImpresoras.mockResolvedValue({ id: "zona-9" });
+    pintar();
+    await screen.findByRole("article", { name: "RICOH IM C300" });
+    fireEvent.click(screen.getByRole("button", { name: "Nueva impresora" }));
+    const dialogo = await screen.findByRole("dialog", { name: "Nueva impresora" });
+    fireEvent.click(within(dialogo).getByRole("button", { name: "Nueva zona" }));
+    const zona = await screen.findByRole("dialog", { name: "Nueva zona" });
+    fireEvent.change(within(zona).getByPlaceholderText("Ej. Contabilidad"), { target: { value: "Ferretería" } });
+    fireEvent.click(within(zona).getByRole("button", { name: "Crear zona" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Nueva zona" })).toBeNull());
+    const select = screen.getByRole("dialog", { name: "Nueva impresora" }).querySelector("select") as HTMLSelectElement;
+    expect(select.value).toBe("zona-9");
+    expect(within(select).getByRole("option", { name: "Ferretería" })).toBeInTheDocument();
+  });
+
+  it("filters the grid by zone and groups it by zone", async () => {
+    pintar();
+    await screen.findByRole("article", { name: "RICOH IM C300" });
+    fireEvent.change(screen.getByRole("combobox", { name: "Filtrar por zona" }), { target: { value: "z-rrhh" } });
+    expect(screen.getAllByRole("article").map((a) => a.getAttribute("aria-label"))).toEqual(["RICOH IM 430 RRHH"]);
+    fireEvent.change(screen.getByRole("combobox", { name: "Filtrar por zona" }), { target: { value: "" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Agrupar por zona" }));
+    expect(screen.getByRole("button", { name: "Agrupar por zona" })).toHaveAttribute("aria-pressed", "true");
+    const grupos = screen.getAllByRole("region").filter((r) => r.querySelector("h3 svg"));
+    expect(grupos.map((g) => g.getAttribute("aria-label"))).toEqual(["Almacén TI", "Oficina principal", "Recursos Humanos", "Tecnología", "Sin zona"]);
+    expect(within(screen.getByRole("region", { name: "Sin zona" })).getAllByRole("article").map((a) => a.getAttribute("aria-label"))).toEqual(["KEXFORD RICOH IM 430"]);
   });
 });

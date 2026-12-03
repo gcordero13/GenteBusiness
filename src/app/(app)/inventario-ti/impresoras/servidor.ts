@@ -1,7 +1,7 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
-import type { DatosImpresoras, PermisosImpresoras, Proveedor } from "@/lib/inventario/impresoras";
-import { leerCotizaciones, leerImpresoras, nombreContacto, type Admin } from "@/lib/inventario/impresorasServidor";
+import type { DatosImpresoras, PermisosImpresoras, Proveedor, Zona } from "@/lib/inventario/impresoras";
+import { leerCambios, leerCotizaciones, leerImpresoras, leerStockToner, nombreContacto, type Admin } from "@/lib/inventario/impresorasServidor";
 
 // Server-side pieces of the Impresoras tab's actions (Inventario de TI,
 // 2026-12-02). Reading needs "Ver" on inventario_ti; every write "Editar".
@@ -74,11 +74,12 @@ export async function categoriaImpresoras(admin: Admin): Promise<string | null> 
 
 /** Everything the Impresoras tab shows. */
 export async function cargarDatos(admin: Admin, permisos: PermisosImpresoras, user: { id: string; email?: string | null }): Promise<DatosImpresoras> {
-  const [impresoras, cotizaciones, proveedores, ubicaciones, contactos, departamentos, categoriaId, solicitante] = await Promise.all([
+  const [impresoras, cotizaciones, proveedores, ubicaciones, contactos, departamentos, categoriaId, solicitante, stock, cambios] = await Promise.all([
     leerImpresoras(admin),
     leerCotizaciones(admin),
     admin.from("inv_proveedores").select(PROVEEDOR_SELECT).order("nombre"),
-    admin.from("inv_ubicaciones").select("id, nombre").order("nombre"),
+    // "*": descripcion only exists after migration 20261203110000.
+    admin.from("inv_ubicaciones").select("*").order("nombre"),
     todas<{ id: string; first_name: string | null; last_name: string | null; department_id: string | null }>((d, h) =>
       admin.from("contacts").select("id, first_name, last_name, department_id").eq("status", "active").order("first_name").range(d, h) as unknown as PromiseLike<{
         data: { id: string; first_name: string | null; last_name: string | null; department_id: string | null }[] | null;
@@ -88,6 +89,8 @@ export async function cargarDatos(admin: Admin, permisos: PermisosImpresoras, us
     admin.from("departments").select("id, name"),
     categoriaImpresoras(admin),
     solicitanteDe(admin, user),
+    leerStockToner(admin),
+    leerCambios(admin),
   ]);
 
   const monitoreadas = new Set(impresoras.filter((i) => i.activa).map((i) => i.activoId));
@@ -101,7 +104,9 @@ export async function cargarDatos(admin: Admin, permisos: PermisosImpresoras, us
     impresoras,
     proveedores: ((proveedores.data ?? []) as ProveedorRow[]).map(aProveedor),
     cotizaciones,
-    ubicaciones: (ubicaciones.data ?? []) as { id: string; nombre: string }[],
+    ubicaciones: ((ubicaciones.data ?? []) as { id: string; nombre: string; descripcion?: string | null }[]).map((u): Zona => ({ id: u.id, nombre: u.nombre, descripcion: u.descripcion ?? null })),
+    stock,
+    cambios,
     contactos: contactos.map((c) => ({ id: c.id, nombre: nombreContacto(c), departamento: c.department_id ? (depto.get(c.department_id) ?? null) : null })),
     activosSinMonitorear: ((activos ?? []) as { id: string; etiqueta: string; nombre: string; modelo: string | null; estado: string }[])
       .filter((a) => !monitoreadas.has(a.id) && a.estado !== "vendido" && a.estado !== "archivado")

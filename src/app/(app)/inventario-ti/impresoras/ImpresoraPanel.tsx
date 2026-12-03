@@ -11,19 +11,26 @@ import {
   estadoSuministro,
   formatoPaginas,
   haceTexto,
+  type CambioToner,
   type Cotizacion,
   type EstadoImpresora,
   type Impresora,
+  type TonerStock,
 } from "@/lib/inventario/impresoras";
+import { suministroConStock } from "@/lib/inventario/impresorasStock";
 import { Panel, fecha } from "../piezas";
 import { quitarMonitoreo } from "./actions";
 import { BarraSuministro, InsigniaCotizacion, PildoraConexion, TEAL_TEXTO } from "./piezas";
+import { HistorialCambios, SuministroAlmacen } from "./TonerAlmacen";
 
-// A printer's side panel: every field, the supplies in detail, its open
-// quotes and the actions (edit, send to quote, stop monitoring).
+// A printer's side panel: every field, the supplies in detail with their
+// warehouse toner, the cartridge changes, its open quotes and the actions
+// (edit, send to quote, stop monitoring).
 export function ImpresoraPanel({
   impresora: i,
   cotizaciones,
+  stock = [],
+  cambios = [],
   abiertas,
   ahora,
   puedeEditar,
@@ -34,6 +41,10 @@ export function ImpresoraPanel({
 }: {
   impresora: Impresora;
   cotizaciones: Cotizacion[];
+  /** Warehouse consumables the supplies can be linked to. */
+  stock?: TonerStock[];
+  /** Cartridge changes (all printers; the panel shows this one's). */
+  cambios?: CambioToner[];
   abiertas: Set<string>;
   ahora: number | null;
   puedeEditar: boolean;
@@ -109,6 +120,7 @@ export function ImpresoraPanel({
                     Nivel {s.nivel} de {s.capacidad}
                   </p>
                 )}
+                {suministroConStock(s) && <SuministroAlmacen impresora={i} suministro={s} stock={stock} puedeEditar={puedeEditar} onCambio={onCambio} />}
               </div>
             ))
           )}
@@ -129,6 +141,8 @@ export function ImpresoraPanel({
             </Button>
           )}
         </section>
+
+        <HistorialCambios impresora={i} cambios={cambios} stock={stock} puedeEditar={puedeEditar} onCambio={onCambio} />
 
         <section>
           <h3 className="mb-2 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Datos</h3>

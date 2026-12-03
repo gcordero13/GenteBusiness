@@ -19,8 +19,11 @@ import {
   type EstadoCotizacion,
   type ItemCotizacion,
   type MonedaCotizacion,
+  type TipoSuministro,
 } from "@/lib/inventario/impresoras";
 import { leerCotizacionesAbiertas, type Admin } from "@/lib/inventario/impresorasServidor";
+import { detalleCambioToner, suministroConStock } from "@/lib/inventario/impresorasStock";
+import type { Moneda } from "@/lib/inventario/costos";
 import { sendCotizacionEmail } from "@/lib/sendInventarioEmail";
 import { PROVEEDOR_SELECT, SIN_PERMISO, cargarDatos, categoriaImpresoras, sesionImpresoras, solicitanteDe, type ProveedorRow } from "./servidor";
 
@@ -424,4 +427,252 @@ export async function cambiarEstadoCotizacion(
   if (error) return { error: error.message };
   revalidatePath(RUTA);
   return {};
+}
+
+// ── Warehouse toner (2026-12-03) ──────────────────────────────────────────
+// Each printer supply can be linked to the stock item of its cartridge; the
+// agent route then takes one unit out when it sees the cartridge replaced.
+
+async function leerSuministro(admin: Admin, activoId: string, indice: number) {
+  const { data } = await admin.from("inv_impresora_suministros").select("*").eq("activo_id", activoId).eq("indice", indice).maybeSingle();
+  return data as { activo_id: string; indice: number; nombre: string; tipo: TipoSuministro; stock_item_id?: string | null } | null;
+}
+
+async function leerConsumible(admin: Admin, id: string) {
+  const { data } = await admin.from("inv_stock_items").select("id, tipo, nombre, activo, total").eq("id", id).maybeSingle();
+  return data as { id: string; tipo: string; nombre: string; activo: boolean; total: number } | null;
+}
+
+/** Links a printer supply to a warehouse consumable (null unlinks it). */
+export async function vincularStock(activoId: string, indice: number, stockItemId: string | null): Promise<Resultado> {
+  const { user, permisos } = await sesionImpresoras();
+  if (!user || !permisos.editar) return { error: SIN_PERMISO };
+  if (!Number.isInteger(indice)) return { error: "Suministro no válido." };
+  const admin = createAdminClient();
+  const s = await leerSuministro(admin, activoId, indice);
+  if (!s) return { error: "Ese suministro ya no existe. Recarga la página." };
+  if (stockItemId) {
+    if (!suministroConStock(s)) return { error: "Solo el tóner, la tinta y el tambor se vinculan al almacén." };
+    const item = await leerConsumible(admin, stockItemId);
+    if (!item || item.tipo !== "consumible") return { error: "Ese artículo del almacén ya no existe. Recarga la página." };
+    if (!item.activo && item.id !== s.stock_item_id) return { error: "Ese artículo del almacén está inactivo." };
+  }
+  const { error } = await admin
+    .from("inv_impresora_suministros")
+    .update({ stock_item_id: stockItemId || null })
+    .eq("activo_id", activoId)
+    .eq("indice", indice);
+  if (error) return { error: "No se pudo vincular el tóner. Intenta de nuevo." };
+  revalidatePath(RUTA);
+  return {};
+}
+
+export interface TonerAlmacenInput {
+  nombre: string;
+  modelo?: string | null;
+  /** Usually the printer's model. */
+  compatibleCon?: string | null;
+  total: number;
+  minimo: number;
+  costoUnitario?: number | null;
+  moneda?: Moneda;
+}
+
+const CATEGORIA_STOCK: Record<TipoSuministro, string> = { toner: "Tóner", tinta: "Tinta", tambor: "Tambor", residuos: "Otros", otro: "Otros" };
+
+/** "+ Registrar tóner en almacén": creates the consumable (its initial units as an entrada) and links the supply to it. */
+export async function crearTonerAlmacen(activoId: string, indice: number, input: TonerAlmacenInput): Promise<Resultado & { id?: string }> {
+  const { user, permisos } = await sesionImpresoras();
+  if (!user || !permisos.editar) return { error: SIN_PERMISO };
+  const nombre = limpio(input.nombre);
+  if (!nombre) return { error: "Escribe el nombre del tóner." };
+  if (!Number.isInteger(input.total) || input.total < 0) return { error: "Las unidades en almacén deben ser un número entero mayor o igual a 0." };
+  if (!Number.isInteger(input.minimo) || input.minimo < 0) return { error: "El mínimo debe ser un número entero mayor o igual a 0." };
+  const costo = input.costoUnitario ?? null;
+  if (costo !== null && (!Number.isFinite(costo) || costo < 0)) return { error: "El costo unitario no es válido." };
+  const moneda = input.moneda ?? "DOP";
+  if (moneda !== "DOP" && moneda !== "USD") return { error: "Moneda no válida." };
+
+  const admin = createAdminClient();
+  const s = await leerSuministro(admin, activoId, indice);
+  if (!s) return { error: "Ese suministro ya no existe. Recarga la página." };
+  if (!suministroConStock(s)) return { error: "Solo el tóner, la tinta y el tambor se vinculan al almacén." };
+
+  const { data, error } = await admin
+    .from("inv_stock_items")
+    .insert({
+      tipo: "consumible",
+      nombre,
+      categoria: CATEGORIA_STOCK[s.tipo],
+      modelo: limpio(input.modelo),
+      compatible_con: limpio(input.compatibleCon),
+      unidad: "unidad",
+      total: input.total,
+      minimo: input.minimo,
+      costo_unitario: costo === null ? null : Math.round(costo * 100) / 100,
+      moneda,
+      activo: true,
+      updated_at: new Date().toISOString(),
+    })
+    .select("id")
+    .single();
+  if (error || !data) return { error: "No se pudo registrar el tóner en el almacén. Intenta de nuevo." };
+  const id = (data as { id: string }).id;
+  if (input.total > 0) {
+    await admin.from("inv_stock_movimientos").insert({ item_id: id, tipo: "entrada", cantidad: input.total, detalle: "Existencia inicial", app_user_id: user.id });
+  }
+  const { error: errorVinculo } = await admin.from("inv_impresora_suministros").update({ stock_item_id: id }).eq("activo_id", activoId).eq("indice", indice);
+  if (errorVinculo) return { error: "El tóner quedó en el almacén, pero no se pudo vincular. Elígelo en la lista." };
+  revalidatePath(RUTA);
+  return { id };
+}
+
+interface CambioPendienteRow {
+  id: string;
+  activo_id: string;
+  suministro_indice: number;
+  suministro: string;
+  stock_item_id: string | null;
+  porcentaje_antes: number | null;
+  porcentaje_despues: number | null;
+  detectado_at: string;
+  movimiento_id: string | null;
+  sin_existencia: boolean;
+  regularizado_at: string | null;
+}
+
+/**
+ * A cartridge change recorded "sin existencia": the unit was used but never
+ * entered. Registers that entry (an 'entrada' of 1) WITHOUT changing the
+ * total — the exit already happened. A change without a linked item needs
+ * `stockItemId`: its exit is recorded now too (also without touching the
+ * total) and the supply is linked to that item if it has none.
+ */
+export async function registrarEntradaFaltante(cambioId: string, stockItemId?: string | null): Promise<Resultado> {
+  const { user, permisos } = await sesionImpresoras();
+  if (!user || !permisos.editar) return { error: SIN_PERMISO };
+  const admin = createAdminClient();
+  const { data } = await admin
+    .from("inv_impresora_cambios")
+    .select("id, activo_id, suministro_indice, suministro, stock_item_id, porcentaje_antes, porcentaje_despues, detectado_at, movimiento_id, sin_existencia, regularizado_at")
+    .eq("id", cambioId)
+    .maybeSingle();
+  const cambio = data as CambioPendienteRow | null;
+  if (!cambio) return { error: "Ese cambio de tóner ya no existe. Recarga la página." };
+  if (!cambio.sin_existencia || cambio.regularizado_at) return { error: "Ese cambio ya tiene su entrada registrada." };
+  const itemId = cambio.stock_item_id ?? stockItemId ?? null;
+  if (!itemId) return { error: "Elige el tóner del almacén para registrar la entrada." };
+  const item = await leerConsumible(admin, itemId);
+  if (!item || item.tipo !== "consumible") return { error: "Ese artículo del almacén ya no existe. Recarga la página." };
+
+  // Claimed first, so a double click can't register it twice.
+  const { data: tomado } = await admin
+    .from("inv_impresora_cambios")
+    .update({ regularizado_at: new Date().toISOString() })
+    .eq("id", cambio.id)
+    .is("regularizado_at", null)
+    .select("id")
+    .maybeSingle();
+  if (!tomado) return { error: "Ese cambio ya tiene su entrada registrada." };
+  const soltar = async () => {
+    await admin.from("inv_impresora_cambios").update({ regularizado_at: null }).eq("id", cambio.id);
+    return { error: "No se pudo registrar la entrada. Intenta de nuevo." };
+  };
+
+  const { data: activo } = await admin.from("inv_activos").select("id, nombre").eq("id", cambio.activo_id).maybeSingle();
+  const impresora = (activo as { nombre: string } | null)?.nombre ?? "la impresora";
+  const cuando = new Intl.DateTimeFormat("es-DO", { timeZone: "America/Santo_Domingo", day: "numeric", month: "short", year: "numeric" }).format(new Date(cambio.detectado_at));
+
+  const cambios: Record<string, unknown> = {};
+  if (!cambio.stock_item_id) {
+    // The exit was never written to the warehouse: record it now (total untouched).
+    const { data: salida, error } = await admin
+      .from("inv_stock_movimientos")
+      .insert({
+        item_id: itemId,
+        tipo: "salida",
+        cantidad: -1,
+        detalle: detalleCambioToner(impresora, cambio.suministro, cambio.porcentaje_antes, cambio.porcentaje_despues),
+        sin_existencia: true,
+        app_user_id: user.id,
+        created_at: cambio.detectado_at,
+      })
+      .select("id")
+      .single();
+    if (error || !salida) return soltar();
+    cambios.stock_item_id = itemId;
+    cambios.movimiento_id = (salida as { id: string }).id;
+  }
+  const { data: entrada, error } = await admin
+    .from("inv_stock_movimientos")
+    .insert({
+      item_id: itemId,
+      tipo: "entrada",
+      cantidad: 1,
+      detalle: `Entrada no registrada: cartucho usado en ${impresora} (${cambio.suministro}) el ${cuando}`,
+      app_user_id: user.id,
+    })
+    .select("id")
+    .single();
+  if (error || !entrada) return soltar();
+  cambios.entrada_movimiento_id = (entrada as { id: string }).id;
+  await admin.from("inv_impresora_cambios").update(cambios).eq("id", cambio.id);
+
+  // The next change of this supply takes its unit from that item.
+  if (!cambio.stock_item_id) {
+    const s = await leerSuministro(admin, cambio.activo_id, cambio.suministro_indice);
+    if (s && !s.stock_item_id) {
+      await admin.from("inv_impresora_suministros").update({ stock_item_id: itemId }).eq("activo_id", cambio.activo_id).eq("indice", cambio.suministro_indice);
+    }
+  }
+  revalidatePath(RUTA);
+  return {};
+}
+
+// ── Zones (2026-12-03) ────────────────────────────────────────────────────
+// "Editar" creates and renames zones from the Impresoras tab; deleting them
+// and choosing the warehouse stay in Ajustes ("Administrar").
+
+export interface ZonaInput {
+  id?: string;
+  nombre: string;
+  /** Optional, e.g. "Piso 2, junto a RRHH". */
+  descripcion?: string | null;
+}
+
+const ZONA_DUPLICADA = "Ya hay una zona con ese nombre.";
+/** % and _ are wildcards for ilike: written literally. */
+const literalIlike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+
+export async function guardarZonaImpresoras(input: ZonaInput): Promise<Resultado & { id?: string }> {
+  const { user, permisos } = await sesionImpresoras();
+  if (!user || !permisos.editar) return { error: SIN_PERMISO };
+  const nombre = limpio(input.nombre, 80);
+  if (!nombre) return { error: "Escribe el nombre de la zona." };
+  const descripcion = limpio(input.descripcion, 200);
+  const admin = createAdminClient();
+
+  const { data: iguales } = await admin.from("inv_ubicaciones").select("id, nombre").ilike("nombre", literalIlike(nombre));
+  if (((iguales ?? []) as { id: string }[]).some((z) => z.id !== input.id)) return { error: ZONA_DUPLICADA };
+
+  if (input.id) {
+    const { data: actual } = await admin.from("inv_ubicaciones").select("*").eq("id", input.id).maybeSingle();
+    if (!actual) return { error: "Esa zona ya no existe. Recarga la página." };
+    const fila: Record<string, unknown> = { nombre };
+    // descripcion only exists after migration 20261203110000.
+    if (descripcion !== null || "descripcion" in (actual as Record<string, unknown>)) fila.descripcion = descripcion;
+    const { error } = await admin.from("inv_ubicaciones").update(fila).eq("id", input.id);
+    if (error) return { error: error.message.includes("duplicate") ? ZONA_DUPLICADA : "No se pudo guardar la zona." };
+    revalidatePath(RUTA);
+    return { id: input.id };
+  }
+
+  const { data, error } = await admin
+    .from("inv_ubicaciones")
+    .insert({ nombre, ...(descripcion !== null ? { descripcion } : {}) })
+    .select("id")
+    .single();
+  if (error || !data) return { error: error?.message.includes("duplicate") ? ZONA_DUPLICADA : "No se pudo crear la zona." };
+  revalidatePath(RUTA);
+  return { id: (data as { id: string }).id };
 }

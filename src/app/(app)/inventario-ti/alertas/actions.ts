@@ -65,6 +65,7 @@ export async function cargarAlertas(): Promise<Alerta[]> {
     p.editar ? fuente(() => tareasSinAsignar(admin)) : [],
     p.editar ? fuente(() => stockBajo(admin)) : [],
     p.editar ? fuente(() => impresoras(admin)) : [],
+    p.editar ? fuente(() => salidasSinExistencia(admin)) : [],
   ]);
   return listas.flat();
 }
@@ -309,4 +310,34 @@ async function impresoras(admin: Admin): Promise<Alerta[]> {
       }),
     );
   return [...toner, ...sinRespuesta];
+}
+
+// Impresoras + almacén (2026-12-03): a cartridge change whose exit found no
+// units in the warehouse (or no linked item). The Impresoras tab has the
+// "Registrar entrada" button that records the entry that was missing.
+async function salidasSinExistencia(admin: Admin): Promise<Alerta[]> {
+  const { data, error } = await admin
+    .from("inv_impresora_cambios")
+    .select("id, activo_id, suministro, detectado_at, stock_item_id")
+    .eq("sin_existencia", true)
+    .is("regularizado_at", null)
+    .order("detectado_at", { ascending: false })
+    .limit(MAX_POR_FUENTE);
+  if (error) throw error;
+  const filas = (data ?? []) as { id: string; activo_id: string; suministro: string; detectado_at: string; stock_item_id: string | null }[];
+  if (filas.length === 0) return [];
+  const { data: activos } = await admin.from("inv_activos").select("id, nombre").in("id", [...new Set(filas.map((f) => f.activo_id))]);
+  const nombreDe = new Map(((activos ?? []) as { id: string; nombre: string }[]).map((a) => [a.id, a.nombre]));
+  const dia = new Intl.DateTimeFormat("es-DO", { timeZone: "America/Santo_Domingo", day: "numeric", month: "short" });
+  return filas.map(
+    (f): Alerta => ({
+      id: `sin_existencia:${f.id}`,
+      tipo: "sin_existencia",
+      titulo: `Salida sin existencia · ${nombreDe.get(f.activo_id) ?? "Impresora"}`,
+      detalle: `${f.suministro} · cambio del ${dia.format(new Date(f.detectado_at))} · ${f.stock_item_id ? "no había unidades en el almacén" : "sin tóner del almacén vinculado"}`,
+      destino: { tipo: "tab", tab: "impresoras" },
+      urgente: false,
+      accion: "Registrar entrada",
+    }),
+  );
 }

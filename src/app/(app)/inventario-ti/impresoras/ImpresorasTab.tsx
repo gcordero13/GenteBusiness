@@ -1,22 +1,27 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Droplets, FileText, Plus, Printer, Search, Send, Wifi, X } from "lucide-react";
+import { Droplets, FileText, LayoutList, MapPin, Plus, Printer, Search, Send, Wifi, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { sinAcentos } from "@/lib/inventario/lista";
 import { clavesEnCotizacion, conexionImpresora, estadoSuministro, resumenImpresoras, suministrosBajos, type DatosImpresoras, type Impresora } from "@/lib/inventario/impresoras";
+import { agruparPorZona, salidasSinExistencia } from "@/lib/inventario/impresorasStock";
 import type { PropsPestanaCostos } from "../costos/props";
 import { cargarImpresoras } from "./actions";
 import { CotizacionesVista } from "./CotizacionesVista";
 import { CotizarDialog } from "./CotizarDialog";
 import { ImpresoraDialog } from "./ImpresoraDialog";
 import { ImpresoraPanel } from "./ImpresoraPanel";
-import { BOTON_PRIMARIO, ChipEnCotizacion, FOCO, Kpi, Muestra, useAhora } from "./piezas";
+import { BOTON_PRIMARIO, CAMPO, ChipEnCotizacion, FOCO, Kpi, Muestra, useAhora } from "./piezas";
 import { ProveedoresVista } from "./ProveedoresVista";
 import { TarjetaImpresora } from "./TarjetaImpresora";
+import { SalidasSinExistencia } from "./TonerAlmacen";
+import { ZonasVista } from "./ZonasVista";
 
-type Vista = "impresoras" | "cotizaciones" | "proveedores";
+type Vista = "impresoras" | "zonas" | "cotizaciones" | "proveedores";
+/** Zone filter: "" all, a zone id, or SIN_ZONA. */
+const SIN_ZONA = "__sin_zona";
 type Filtro = "" | "bajo" | "en_linea";
 
 /** While something waits for the agent's first reading, reload every 60 s. */
@@ -36,6 +41,8 @@ export function ImpresorasTab({
   const [vista, setVista] = useState<Vista>("impresoras");
   const [q, setQ] = useState("");
   const [filtro, setFiltro] = useState<Filtro>("");
+  const [zona, setZona] = useState("");
+  const [agrupar, setAgrupar] = useState(false);
   const [panelId, setPanelId] = useState<string | null>(null);
   const [formulario, setFormulario] = useState<{ impresora: Impresora | null } | null>(null);
   const [cotizar, setCotizar] = useState<string[] | null>(null);
@@ -72,6 +79,7 @@ export function ImpresorasTab({
     return (datos?.impresoras ?? [])
       .filter((i) => i.activa)
       .filter((i) => !t || sinAcentos(`${i.nombre} ${i.modelo ?? ""} ${i.ip} ${i.ubicacion ?? ""} ${i.persona ?? ""} ${i.proveedor ?? ""}`).includes(t))
+      .filter((i) => !zona || (zona === SIN_ZONA ? !i.ubicacionId : i.ubicacionId === zona))
       .filter((i) =>
         filtro === "bajo"
           ? i.suministros.some((s) => estadoSuministro(s.porcentaje, i.umbral) === "bajo")
@@ -79,7 +87,8 @@ export function ImpresorasTab({
             ? conexionImpresora(i, ahora ?? 0) === "en_linea"
             : true,
       );
-  }, [datos, q, filtro, ahora]);
+  }, [datos, q, filtro, zona, ahora]);
+  const pendientes = useMemo(() => salidasSinExistencia(datos?.cambios ?? []), [datos]);
 
   if (datos === undefined) return <p className="text-sm text-muted-foreground">Cargando impresoras…</p>;
   if (datos === null) return <p className="text-sm text-muted-foreground">No tienes acceso a las impresoras.</p>;
@@ -194,11 +203,14 @@ export function ImpresorasTab({
         </section>
       )}
 
+      <SalidasSinExistencia pendientes={pendientes} impresoras={datos.impresoras} stock={datos.stock} puedeEditar={puedeEditar} onAbrir={setPanelId} onCambio={recargar} />
+
       <div className="flex flex-wrap items-center gap-2">
         <div role="tablist" aria-label="Impresoras" className="inline-flex max-w-full gap-0.5 overflow-x-auto rounded-xl bg-muted p-1">
           {(
             [
               ["impresoras", "Impresoras", r.monitoreadas],
+              ["zonas", "Zonas", datos.ubicaciones.length],
               ["cotizaciones", "Cotizaciones", datos.cotizaciones.length],
               ["proveedores", "Proveedores", datos.proveedores.filter((p) => p.activo).length],
             ] as const
@@ -233,6 +245,22 @@ export function ImpresorasTab({
                 className="h-9 w-full rounded-lg border border-input bg-background pr-3 pl-8 text-sm"
               />
             </label>
+            <label className="relative min-w-0 basis-40">
+              <MapPin className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+              <select className={cn(CAMPO, "pl-8")} value={zona} onChange={(e) => setZona(e.target.value)} aria-label="Filtrar por zona">
+                <option value="">Todas las zonas</option>
+                {datos.ubicaciones.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.nombre}
+                  </option>
+                ))}
+                <option value={SIN_ZONA}>Sin zona</option>
+              </select>
+            </label>
+            <Button type="button" size="sm" variant="outline" aria-pressed={agrupar} className={cn("h-9 gap-1.5", agrupar && "border-[#04B1AF] bg-[#E6F7F7] text-[#036E6C] dark:bg-[#04B1AF]/15 dark:text-[#5FD6D4]")} onClick={() => setAgrupar((v) => !v)}>
+              <LayoutList className="size-4" aria-hidden />
+              Agrupar por zona
+            </Button>
             {filtro && (
               <button type="button" onClick={() => setFiltro("")} className="inline-flex items-center gap-1 text-sm font-medium text-[#036E6C] hover:underline dark:text-[#5FD6D4]">
                 <X className="size-3.5" aria-hidden />
@@ -259,6 +287,24 @@ export function ImpresorasTab({
                 : "Ninguna impresora coincide con la búsqueda."}
             </p>
           </div>
+        ) : agrupar ? (
+          <div className="space-y-5">
+            {agruparPorZona(visibles, datos.ubicaciones).map((g) => (
+              <section key={g.zona?.id ?? SIN_ZONA} aria-label={g.zona?.nombre ?? "Sin zona"} className="space-y-2.5">
+                <h3 className="flex items-center gap-2 text-sm font-semibold">
+                  <MapPin className="size-4 text-[#036E6C] dark:text-[#5FD6D4]" aria-hidden />
+                  {g.zona?.nombre ?? "Sin zona"}
+                  <span className="font-normal text-muted-foreground tabular-nums">· {g.impresoras.length}</span>
+                  {g.zona?.descripcion && <span className="truncate text-xs font-normal text-muted-foreground">{g.zona.descripcion}</span>}
+                </h3>
+                <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                  {g.impresoras.map((i) => (
+                    <TarjetaImpresora key={i.activoId} impresora={i} ahora={ahora} abiertas={abiertas} puedeCotizar={puedeEditar} onAbrir={() => setPanelId(i.activoId)} onCotizar={setCotizar} />
+                  ))}
+                </div>
+              </section>
+            ))}
+          </div>
         ) : (
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             {visibles.map((i) => (
@@ -266,6 +312,8 @@ export function ImpresorasTab({
             ))}
           </div>
         )
+      ) : vista === "zonas" ? (
+        <ZonasVista zonas={datos.ubicaciones} impresoras={datos.impresoras} ahora={ahora} puedeEditar={puedeEditar} onAbrir={setPanelId} onCambio={recargar} />
       ) : vista === "cotizaciones" ? (
         <CotizacionesVista cotizaciones={datos.cotizaciones} puedeEditar={puedeEditar} onCambio={recargar} />
       ) : (
@@ -277,6 +325,8 @@ export function ImpresorasTab({
           key={panel.activoId}
           impresora={panel}
           cotizaciones={datos.cotizaciones}
+          stock={datos.stock}
+          cambios={datos.cambios}
           abiertas={abiertas}
           ahora={ahora}
           puedeEditar={puedeEditar}

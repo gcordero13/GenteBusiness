@@ -28,6 +28,10 @@ const {
   editarProveedor,
   monitorearActivo,
   quitarMonitoreo,
+  vincularStock,
+  crearTonerAlmacen,
+  registrarEntradaFaltante,
+  guardarZonaImpresoras,
 } = await import("./actions");
 
 let seq = 0;
@@ -122,6 +126,9 @@ beforeEach(() => {
       inv_activos: { defaults: () => ({ id: `nuevo-${++seq}`, etiqueta: `GSB-0${2000 + seq}` }) },
       inv_proveedores: { defaults: () => ({ id: `prov-${++seq}` }) },
       inv_cotizaciones: { defaults: () => ({ id: `cot-${++seq}`, monto: null, moneda: null, notas: null }) },
+      inv_stock_items: { defaults: () => ({ id: `stk-${++seq}` }) },
+      inv_stock_movimientos: { defaults: () => ({ id: `mov-${++seq}`, sin_existencia: false }) },
+      inv_ubicaciones: { defaults: () => ({ id: `zona-${++seq}`, es_almacen: false }) },
       inv_impresoras: { pk: ["activo_id"], defaults: () => ({ created_at: AHORA, alertas: [], ultima_lectura_at: null, ultima_respuesta_at: null }) },
     },
   );
@@ -341,5 +348,131 @@ describe("quotes", () => {
     // An amount without currency defaults to pesos.
     expect((await cambiarEstadoCotizacion(id!, "cotizada", 25)).error).toBeUndefined();
     expect(fake.db.inv_cotizaciones[0]).toMatchObject({ monto: 25, moneda: "DOP" });
+  });
+});
+
+describe("toner in the warehouse", () => {
+  beforeEach(() => {
+    fake.db.inv_stock_items = [
+      { id: "s1", tipo: "consumible", nombre: "Print Cartridge IM 430", modelo: "418127", compatible_con: "RICOH IM 430", total: 0, minimo: 2, activo: true },
+      { id: "s2", tipo: "consumible", nombre: "Viejo", modelo: null, compatible_con: null, total: 4, minimo: 1, activo: false },
+      { id: "s3", tipo: "accesorio", nombre: "Mouse", modelo: null, compatible_con: null, total: 5, minimo: 1, activo: true },
+    ];
+    fake.db.inv_stock_movimientos = [{ id: "mov-a", item_id: "s1", tipo: "salida", cantidad: -1, detalle: "Cambio…", sin_existencia: true }];
+    fake.db.inv_impresora_cambios = [
+      { id: "cam-1", activo_id: "a1", suministro_indice: 1, suministro: "Black Toner", stock_item_id: "s1", porcentaje_antes: 8, porcentaje_despues: 100, detectado_at: "2026-12-02T15:00:00Z", movimiento_id: "mov-a", sin_existencia: true, regularizado_at: null },
+      { id: "cam-2", activo_id: "a1", suministro_indice: 1, suministro: "Black Toner", stock_item_id: null, porcentaje_antes: 5, porcentaje_despues: 98, detectado_at: "2026-11-20T15:00:00Z", movimiento_id: null, sin_existencia: true, regularizado_at: null },
+      { id: "cam-3", activo_id: "a1", suministro_indice: 1, suministro: "Black Toner", stock_item_id: "s1", porcentaje_antes: 5, porcentaje_despues: 98, detectado_at: "2026-11-01T15:00:00Z", movimiento_id: "mov-x", sin_existencia: false, regularizado_at: null },
+    ];
+  });
+
+  it("needs Editar", async () => {
+    flags = { can_view: true, can_edit: false };
+    expect((await vincularStock("a1", 1, "s1")).error).toMatch(/permiso/);
+    expect((await crearTonerAlmacen("a1", 1, { nombre: "X", total: 1, minimo: 1 })).error).toMatch(/permiso/);
+    expect((await registrarEntradaFaltante("cam-1")).error).toMatch(/permiso/);
+    expect((await guardarZonaImpresoras({ nombre: "Contabilidad" })).error).toMatch(/permiso/);
+    expect(fake.db.inv_stock_movimientos).toHaveLength(1);
+  });
+
+  it("loads the warehouse consumables and the changes with the tab data", async () => {
+    const d = (await cargarImpresoras())!;
+    expect(d.stock.map((i) => [i.id, i.total, i.activo])).toEqual([
+      ["s1", 0, true],
+      ["s2", 4, false],
+    ]);
+    expect(d.cambios.map((c) => [c.id, c.sinExistencia, c.stockItemId])).toEqual([
+      ["cam-1", true, "s1"],
+      ["cam-2", true, null],
+      ["cam-3", false, "s1"],
+    ]);
+  });
+
+  it("links and unlinks a supply to a consumable", async () => {
+    expect((await vincularStock("a1", 1, "s1")).error).toBeUndefined();
+    expect(fake.db.inv_impresora_suministros[0].stock_item_id).toBe("s1");
+    const d = (await cargarImpresoras())!;
+    expect(d.impresoras[0].suministros[0].stockItemId).toBe("s1");
+    expect((await vincularStock("a1", 1, null)).error).toBeUndefined();
+    expect(fake.db.inv_impresora_suministros[0].stock_item_id).toBeNull();
+    // Only consumables, active ones, on cartridges that exist.
+    expect((await vincularStock("a1", 1, "s3")).error).toMatch(/ya no existe/);
+    expect((await vincularStock("a1", 1, "s2")).error).toMatch(/inactivo/);
+    expect((await vincularStock("a1", 2, "s1")).error).toMatch(/Solo el tóner/);
+    expect((await vincularStock("a1", 7, "s1")).error).toMatch(/ya no existe/);
+  });
+
+  it("creates the consumable with its initial entry and links it", async () => {
+    const r = await crearTonerAlmacen("a1", 1, { nombre: " Tóner negro IM 430 ", modelo: "418127", compatibleCon: "RICOH IM 430", total: 3, minimo: 2, costoUnitario: 4850.456, moneda: "DOP" });
+    expect(r.error).toBeUndefined();
+    expect(fake.db.inv_stock_items.find((i) => i.id === r.id)).toMatchObject({
+      tipo: "consumible",
+      nombre: "Tóner negro IM 430",
+      categoria: "Tóner",
+      modelo: "418127",
+      compatible_con: "RICOH IM 430",
+      total: 3,
+      minimo: 2,
+      costo_unitario: 4850.46,
+      moneda: "DOP",
+      activo: true,
+    });
+    expect(fake.db.inv_stock_movimientos.at(-1)).toMatchObject({ item_id: r.id, tipo: "entrada", cantidad: 3, detalle: "Existencia inicial", app_user_id: "u1" });
+    expect(fake.db.inv_impresora_suministros[0].stock_item_id).toBe(r.id);
+
+    expect((await crearTonerAlmacen("a1", 1, { nombre: "", total: 1, minimo: 1 })).error).toMatch(/nombre/);
+    expect((await crearTonerAlmacen("a1", 1, { nombre: "X", total: -1, minimo: 1 })).error).toMatch(/unidades/);
+    expect((await crearTonerAlmacen("a1", 2, { nombre: "X", total: 1, minimo: 1 })).error).toMatch(/Solo el tóner/);
+  });
+
+  it("registers the missing entry of a linked exit without touching the total, once", async () => {
+    expect((await registrarEntradaFaltante("cam-1")).error).toBeUndefined();
+    const entrada = fake.db.inv_stock_movimientos.at(-1)!;
+    expect(entrada).toMatchObject({ item_id: "s1", tipo: "entrada", cantidad: 1, app_user_id: "u1" });
+    expect(String(entrada.detalle)).toMatch(/^Entrada no registrada: cartucho usado en RICOH IM 430 RRHH \(Black Toner\)/);
+    expect(fake.db.inv_stock_items[0].total).toBe(0);
+    expect(fake.db.inv_impresora_cambios[0]).toMatchObject({ entrada_movimiento_id: entrada.id, stock_item_id: "s1", movimiento_id: "mov-a" });
+    expect(fake.db.inv_impresora_cambios[0].regularizado_at).toBeTruthy();
+    expect((await registrarEntradaFaltante("cam-1")).error).toMatch(/ya tiene su entrada/);
+    expect((await registrarEntradaFaltante("cam-3")).error).toMatch(/ya tiene su entrada/);
+    expect((await registrarEntradaFaltante("nada")).error).toMatch(/ya no existe/);
+  });
+
+  it("an unlinked exit needs the item: records exit and entry, links the supply", async () => {
+    expect((await registrarEntradaFaltante("cam-2")).error).toMatch(/Elige el tóner/);
+    expect((await registrarEntradaFaltante("cam-2", "s1")).error).toBeUndefined();
+    const [salida, entrada] = fake.db.inv_stock_movimientos.slice(-2);
+    expect(salida).toMatchObject({ item_id: "s1", tipo: "salida", cantidad: -1, sin_existencia: true, created_at: "2026-11-20T15:00:00Z" });
+    expect(String(salida.detalle)).toBe("Cambio de tóner detectado en RICOH IM 430 RRHH (Black Toner): de 5 % a 98 %");
+    expect(entrada).toMatchObject({ item_id: "s1", tipo: "entrada", cantidad: 1 });
+    expect(fake.db.inv_stock_items[0].total).toBe(0);
+    expect(fake.db.inv_impresora_cambios[1]).toMatchObject({ stock_item_id: "s1", movimiento_id: salida.id, entrada_movimiento_id: entrada.id });
+    expect(fake.db.inv_impresora_suministros[0].stock_item_id).toBe("s1");
+  });
+
+  it("releases the change when the entry can't be written", async () => {
+    fake.fallar("inv_stock_movimientos", "insert");
+    expect((await registrarEntradaFaltante("cam-1")).error).toMatch(/No se pudo/);
+    expect(fake.db.inv_impresora_cambios[0].regularizado_at).toBeNull();
+  });
+});
+
+describe("zones", () => {
+  it("creates a zone with Editar and refuses a repeated name", async () => {
+    const r = await guardarZonaImpresoras({ nombre: " Contabilidad ", descripcion: "Piso 2, junto a RRHH" });
+    expect(r.error).toBeUndefined();
+    expect(fake.db.inv_ubicaciones.find((z) => z.id === r.id)).toMatchObject({ nombre: "Contabilidad", descripcion: "Piso 2, junto a RRHH", es_almacen: false });
+    expect((await guardarZonaImpresoras({ nombre: "contabilidad" })).error).toBe("Ya hay una zona con ese nombre.");
+    expect((await guardarZonaImpresoras({ nombre: "  " })).error).toMatch(/nombre/);
+    // Without a description the column isn't sent (it may not exist yet).
+    const sinDescripcion = await guardarZonaImpresoras({ nombre: "Ferretería" });
+    expect(fake.db.inv_ubicaciones.find((z) => z.id === sinDescripcion.id)).not.toHaveProperty("descripcion");
+  });
+
+  it("renames a zone and keeps the names unique", async () => {
+    expect((await guardarZonaImpresoras({ id: "z1", nombre: "RRHH", descripcion: "Piso 2" })).error).toBeUndefined();
+    expect(fake.db.inv_ubicaciones[0]).toMatchObject({ id: "z1", nombre: "RRHH", descripcion: "Piso 2" });
+    expect((await guardarZonaImpresoras({ id: "z1", nombre: "Kexford" })).error).toBe("Ya hay una zona con ese nombre.");
+    expect((await guardarZonaImpresoras({ id: "nada", nombre: "Otra" })).error).toMatch(/ya no existe/);
   });
 });

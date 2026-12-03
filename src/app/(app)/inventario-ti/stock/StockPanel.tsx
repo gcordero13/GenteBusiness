@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
-import { ArrowDownToLine, ArrowUpFromLine, Pencil, Scale, UserPlus } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, Pencil, Printer, Scale, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { mostrarGuardado } from "@/components/Guardado";
@@ -68,6 +68,7 @@ export function StockPanel({
   const sugerida = reposicionSugerida(item, asignados);
   const costoSugerida = costoReposicion(item, asignados, datos.tasaUsd);
   const movimientos = datos.movimientos.filter((m) => m.itemId === item.id).slice(0, 20);
+  const usos = (datos.usos ?? []).filter((u) => u.itemId === item.id);
   const ubicacion = datos.ubicaciones.find((u) => u.id === item.ubicacionId)?.nombre;
   // Only people still working here can receive anything.
   const activos = useMemo(() => contactos.filter((c) => c.activo), [contactos]);
@@ -321,6 +322,22 @@ export function StockPanel({
           </section>
         )}
 
+        {usos.length > 0 && (
+          <section className="space-y-2">
+            <h3 className="text-[13px] font-semibold">Lo usan ({usos.length === 1 ? "1 impresora" : `${usos.length} impresoras`})</h3>
+            <ul className="divide-y rounded-lg border text-sm">
+              {usos.map((u) => (
+                <li key={`${u.activoId}:${u.suministro}`} className="flex items-center gap-2 px-3 py-2">
+                  <Printer className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                  <span className="min-w-0 flex-1 truncate font-medium">{u.impresora}</span>
+                  <span className="min-w-0 truncate text-xs text-muted-foreground">{u.suministro}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="text-xs text-muted-foreground">Cuando el agente detecta un cambio de cartucho en una de ellas, se registra la salida de 1 unidad.</p>
+          </section>
+        )}
+
         <section className="space-y-2">
           <h3 className="text-[13px] font-semibold">Detalles</h3>
           <dl className="grid grid-cols-2 gap-x-4 gap-y-2">
@@ -354,6 +371,11 @@ export function StockPanel({
                       <span className="font-medium">{MOVIMIENTOS[m.tipo]}</span>
                       {m.persona && ` · ${m.persona}`}
                       {m.detalle && <span className="text-muted-foreground"> · {m.detalle}</span>}
+                      {m.sinExistencia && (
+                        <span className="ml-1.5 inline-flex rounded-full bg-amber-100 px-1.5 py-px align-middle text-[11px] font-semibold text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+                          Sin existencia
+                        </span>
+                      )}
                     </span>
                     <span className="block text-xs text-muted-foreground">
                       {fecha(m.createdAt)}

@@ -15,6 +15,7 @@ import {
   type TipoStock,
 } from "@/lib/inventario/stock";
 import type { PermisosInventario } from "@/lib/inventario/tipos";
+import { usosDeStock } from "@/lib/inventario/impresorasServidor";
 
 // Accesorios y Consumibles (user, 2026-12-01). Reading needs "Ver"; moving
 // stock (entradas, salidas, assigning and returning accessories) and editing
@@ -173,7 +174,8 @@ export async function cargarStock(tipo: TipoStock): Promise<DatosStock | null> {
       // Only the recent history: the panel shows the latest moves per item.
       admin
         .from("inv_stock_movimientos")
-        .select("id, item_id, tipo, cantidad, detalle, contacto_id, app_user_id, created_at, contacts(first_name, last_name)")
+        // "*": sin_existencia only exists after migration 20261203110000.
+        .select("*, contacts(first_name, last_name)")
         .in("item_id", ids)
         .order("created_at", { ascending: false })
         .limit(500),
@@ -190,6 +192,7 @@ export async function cargarStock(tipo: TipoStock): Promise<DatosStock | null> {
       contacto_id: string | null;
       app_user_id: string | null;
       created_at: string;
+      sin_existencia?: boolean;
       contacts: PersonaJoin;
     }[];
     const quien = await nombresUsuarios(admin, filasMov.map((m) => m.app_user_id ?? ""));
@@ -203,8 +206,11 @@ export async function cargarStock(tipo: TipoStock): Promise<DatosStock | null> {
       persona: m.contacto_id ? nombrePersona(m.contacts) : null,
       quien: m.app_user_id ? (quien.get(m.app_user_id) ?? null) : null,
       createdAt: m.created_at,
+      sinExistencia: Boolean(m.sin_existencia),
     }));
   }
+  // Toner: which printers use each item (Impresoras, 2026-12-03).
+  const usos = tipo === "consumible" ? await usosDeStock(admin, ids) : [];
 
   return {
     permisos,
@@ -213,6 +219,7 @@ export async function cargarStock(tipo: TipoStock): Promise<DatosStock | null> {
     movimientos,
     ubicaciones: (ubis ?? []) as { id: string; nombre: string }[],
     tasaUsd: aj ? Number(aj.tasa_usd) : TASA_POR_DEFECTO,
+    usos,
   };
 }
 

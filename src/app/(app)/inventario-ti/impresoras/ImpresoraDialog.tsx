@@ -7,10 +7,11 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { mostrarGuardado } from "@/components/Guardado";
 import { cn } from "@/lib/utils";
 import { sinAcentos } from "@/lib/inventario/lista";
-import { UMBRAL_MAX, UMBRAL_MIN, UMBRAL_POR_DEFECTO, esIPv4, umbralValido, type DatosImpresoras, type Impresora, type Proveedor } from "@/lib/inventario/impresoras";
+import { UMBRAL_MAX, UMBRAL_MIN, UMBRAL_POR_DEFECTO, esIPv4, umbralValido, type DatosImpresoras, type Impresora, type Proveedor, type Zona } from "@/lib/inventario/impresoras";
 import { crearImpresora, editarImpresora, monitorearActivo } from "./actions";
 import { BOTON_PRIMARIO, CAMPO, Campo } from "./piezas";
 import { ProveedorDialog } from "./ProveedoresVista";
+import { ZonaDialog } from "./ZonasVista";
 
 type Modo = "nueva" | "existente";
 
@@ -43,6 +44,8 @@ export function ImpresoraDialog({
   });
   const [proveedores, setProveedores] = useState<Proveedor[]>(datos.proveedores);
   const [nuevoProveedor, setNuevoProveedor] = useState(false);
+  const [zonas, setZonas] = useState<Zona[]>(datos.ubicaciones);
+  const [nuevaZona, setNuevaZona] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pendiente, iniciar] = useTransition();
   const poner = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF((v) => ({ ...v, [k]: e.target.value }));
@@ -141,14 +144,20 @@ export function ImpresoraDialog({
             <input className={cn(CAMPO, "font-mono", ipMal && "border-red-400")} value={f.ip} onChange={poner("ip")} inputMode="decimal" placeholder="192.168.30.136" />
           </Campo>
           <Campo etiqueta="Zona">
-            <select className={CAMPO} value={f.ubicacionId} onChange={poner("ubicacionId")}>
-              <option value="">Sin zona</option>
-              {datos.ubicaciones.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.nombre}
-                </option>
-              ))}
-            </select>
+            <span className="flex gap-1.5">
+              <select className={CAMPO} value={f.ubicacionId} onChange={poner("ubicacionId")}>
+                <option value="">Sin zona</option>
+                {zonas.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.nombre}
+                  </option>
+                ))}
+              </select>
+              <Button type="button" variant="outline" size="sm" className="h-9 shrink-0 gap-1" onClick={() => setNuevaZona(true)} aria-label="Nueva zona">
+                <Plus className="size-3.5" aria-hidden />
+                Nueva
+              </Button>
+            </span>
           </Campo>
           <Campo etiqueta="Persona responsable">
             <BuscarPersona contactos={datos.contactos} valor={f.contactoId} onCambio={(id) => setF((v) => ({ ...v, contactoId: id }))} />
@@ -193,6 +202,18 @@ export function ImpresoraDialog({
           </Button>
         </DialogFooter>
 
+        {nuevaZona && (
+          <ZonaDialog
+            zona={null}
+            onCerrar={() => setNuevaZona(false)}
+            onGuardado={(z) => {
+              // Picked at once; the tab reloads its data in the background.
+              setZonas((zs) => [...zs, z].sort((a, b) => a.nombre.localeCompare(b.nombre, "es")));
+              setF((v) => ({ ...v, ubicacionId: z.id }));
+              onGuardado();
+            }}
+          />
+        )}
         {nuevoProveedor && (
           <ProveedorDialog
             proveedor={null}

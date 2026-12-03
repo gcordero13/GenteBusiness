@@ -124,6 +124,31 @@ describe("StockTab", () => {
     expect(within(kpi("Bajo mínimo")).getByText("1")).toBeTruthy();
   });
 
+  it("shows which printers use each toner and the exits recorded without stock", async () => {
+    const d = consumibles();
+    d.usos = [
+      { itemId: "t", activoId: "i1", impresora: "HP Contabilidad", suministro: "Black Cartridge HP CF258A" },
+      { itemId: "t", activoId: "i2", impresora: "HP Gerencia", suministro: "Black Cartridge HP CF258A" },
+      { itemId: "t", activoId: "i3", impresora: "HP Recepción", suministro: "Black Cartridge HP CF258A" },
+    ];
+    d.movimientos = [
+      { id: "mv9", itemId: "t", tipo: "salida", cantidad: -1, detalle: "Cambio de tóner detectado en HP Gerencia (Black Cartridge HP CF258A): de 6 % a 100 %", contactoId: null, persona: null, quien: null, createdAt: "2026-12-03T12:00:00Z", sinExistencia: true },
+    ];
+    acciones.cargarStock.mockResolvedValue(d);
+    montar("consumible");
+    await screen.findByText("Papel térmico");
+    expect(within(fila("Tóner HP 58A")).getByText("Lo usan: HP Contabilidad, HP Gerencia y 1 más")).toBeTruthy();
+    expect(within(fila("Papel térmico")).queryByText(/Lo usa/)).toBeNull();
+    // Searching by printer finds its toner.
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "recepcion" } });
+    expect(screen.queryByText("Papel térmico")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Tóner HP 58A" }));
+    const panel = await screen.findByRole("dialog");
+    expect(within(panel).getByText("Lo usan (3 impresoras)")).toBeTruthy();
+    expect(within(panel).getByText("HP Recepción")).toBeTruthy();
+    expect(within(panel).getByText("Sin existencia")).toBeTruthy();
+  });
+
   it("filters to low stock from the checkbox or the KPI, and searches", async () => {
     acciones.cargarStock.mockResolvedValue(consumibles());
     montar("consumible");

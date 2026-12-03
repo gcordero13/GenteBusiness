@@ -2,7 +2,7 @@
 // action and the screen. No server or React imports so both sides can use it.
 import type { Pestana } from "../InventarioWorkspace";
 
-export type TipoAlerta = "retirar" | "acuse" | "licencia" | "renovacion" | "cobro" | "tarea" | "stock" | "toner" | "impresora";
+export type TipoAlerta = "retirar" | "acuse" | "licencia" | "renovacion" | "cobro" | "tarea" | "stock" | "toner" | "impresora" | "sin_existencia";
 
 /** Where clicking the alert takes TI: a tab of this page or another page. */
 export type DestinoAlerta = { tipo: "tab"; tab: Pestana } | { tipo: "url"; href: string };
@@ -21,6 +21,8 @@ export interface Alerta {
    * it can be checked in the panel and sent to quote.
    */
   cotizar?: string;
+  /** A short call to action shown as a pill on the right (e.g. "Registrar entrada"). */
+  accion?: string;
 }
 
 const plural = (n: number, uno: string, varios: string) => (n === 1 ? `1 ${uno}` : `${n} ${varios}`);

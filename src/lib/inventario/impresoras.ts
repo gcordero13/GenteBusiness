@@ -64,6 +64,8 @@ export interface Suministro {
   porcentaje: number | null;
   nivel: number | null;
   capacidad: number | null;
+  /** The warehouse item (inv_stock_items, consumible) of this cartridge, when linked. */
+  stockItemId?: string | null;
 }
 
 export interface Impresora {
@@ -135,6 +137,43 @@ export interface Cotizacion {
   actualizadoAt: string;
 }
 
+/** A consumable of the warehouse (toner, ink, drum…) a supply can be linked to. */
+export interface TonerStock {
+  id: string;
+  nombre: string;
+  modelo: string | null;
+  compatibleCon: string | null;
+  total: number;
+  minimo: number;
+  activo: boolean;
+}
+
+/** A cartridge change detected from the readings (inv_impresora_cambios). */
+export interface CambioToner {
+  id: string;
+  activoId: string;
+  indice: number;
+  suministro: string;
+  stockItemId: string | null;
+  porcentajeAntes: number | null;
+  porcentajeDespues: number | null;
+  contadorPaginas: number | null;
+  paginasRendidas: number | null;
+  detectadoAt: string;
+  movimientoId: string | null;
+  /** The exit was recorded without units on hand (or without a linked item). */
+  sinExistencia: boolean;
+  /** When TI registered the missing entry. */
+  regularizadoAt: string | null;
+}
+
+/** A zone (inv_ubicaciones). */
+export interface Zona {
+  id: string;
+  nombre: string;
+  descripcion?: string | null;
+}
+
 export interface PermisosImpresoras {
   ver: boolean;
   editar: boolean;
@@ -145,7 +184,11 @@ export interface DatosImpresoras {
   impresoras: Impresora[];
   proveedores: Proveedor[];
   cotizaciones: Cotizacion[];
-  ubicaciones: { id: string; nombre: string }[];
+  ubicaciones: Zona[];
+  /** Warehouse consumables (toner, ink…) the supplies can be linked to. */
+  stock: TonerStock[];
+  /** Latest cartridge changes (newest first) plus every exit still without stock. */
+  cambios: CambioToner[];
   /** Active Agenda contacts (responsible person). */
   contactos: { id: string; nombre: string; departamento: string | null }[];
   /** "Impresoras" assets not monitored yet (or no longer): they can be monitored by adding their IP. */

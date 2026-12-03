@@ -54,6 +54,16 @@ export interface MovimientoStock {
   /** Who registered it (app user's name). */
   quien: string | null;
   createdAt: string;
+  /** A toner exit recorded with no units on hand: the total stayed at 0 (Impresoras, 2026-12-03). */
+  sinExistencia?: boolean;
+}
+
+/** A printer supply that uses a consumable (its toner), for the Consumibles tab. */
+export interface UsoImpresora {
+  itemId: string;
+  activoId: string;
+  impresora: string;
+  suministro: string;
 }
 
 export interface DatosStock {
@@ -63,6 +73,8 @@ export interface DatosStock {
   movimientos: MovimientoStock[];
   ubicaciones: { id: string; nombre: string }[];
   tasaUsd: number;
+  /** Consumables: the printers whose supplies are linked to each item. */
+  usos?: UsoImpresora[];
 }
 
 /** An accessory held by a person, for the Personas drawer. */

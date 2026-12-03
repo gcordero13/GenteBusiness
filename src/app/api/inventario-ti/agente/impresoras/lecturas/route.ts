@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { fechaRD, leerLecturas, momentoLectura, type LecturaImpresora } from "@/lib/inventario/impresorasContrato";
+import { HORAS_VENTANA_CAMBIO, cambioReciente, detalleCambioToner, detectarCambios } from "@/lib/inventario/impresorasStock";
+import type { TipoSuministro } from "@/lib/inventario/impresoras";
 import { isAuthorizedAccessAgent } from "@/app/api/control-acceso/auth";
 
 // POST { lecturas: [...] }: what the agent read from each printer (one batch).
@@ -9,8 +11,64 @@ import { isAuthorizedAccessAgent } from "@/app/api/control-acceso/auth";
 // fields (model, serial, pages, state, alerts) and keeps today's row in
 // inv_impresora_lecturas (Dominican date) for trends. Unknown printer ids
 // are ignored (deleted since the agent got the list).
+//
+// Cartridge changes (2026-12-03): the supplies as they were BEFORE this
+// reading are read first; a toner / ink / drum that went from ≤ 40 % to
+// ≥ 90 % was replaced, so inv_registrar_cambio_toner records the change and
+// takes 1 unit of its linked stock item out of the warehouse (or marks it
+// "sin existencia"). A change of the same supply within 6 h is a re-posted
+// reading and is skipped here and again inside the function. Supplies are
+// upserted (not deleted and inserted) so their stock link survives.
 
 type Admin = ReturnType<typeof createAdminClient>;
+
+interface SuministroPrevio {
+  indice: number;
+  porcentaje: number | null;
+  tipo: TipoSuministro;
+  /** Missing before migration 20261203110000. */
+  stock_item_id?: string | null;
+}
+
+/** Records the cartridge changes of one good reading. A failure is logged, never loses the reading. */
+async function registrarCambios(admin: Admin, l: LecturaImpresora, previos: SuministroPrevio[], momento: string): Promise<void> {
+  const cambios = detectarCambios(previos, l.suministros);
+  if (cambios.length === 0) return;
+  const ventana = HORAS_VENTANA_CAMBIO * 3_600_000;
+  const t = Date.parse(momento);
+  const [{ data: activo }, recientes] = await Promise.all([
+    admin.from("inv_activos").select("id, nombre").eq("id", l.id).maybeSingle(),
+    admin
+      .from("inv_impresora_cambios")
+      .select("suministro_indice, detectado_at")
+      .eq("activo_id", l.id)
+      .gt("detectado_at", new Date(t - ventana).toISOString())
+      .lt("detectado_at", new Date(t + ventana).toISOString()),
+  ]);
+  if (recientes.error) {
+    console.error("[impresoras] no se pudieron leer los cambios de tóner", recientes.error.message);
+    return;
+  }
+  const yaRegistrados = ((recientes.data ?? []) as { suministro_indice: number; detectado_at: string }[]).map((c) => ({ indice: c.suministro_indice, detectadoAt: c.detectado_at }));
+  const impresora = (activo as { nombre: string } | null)?.nombre ?? l.modelo ?? "la impresora";
+  const vinculo = new Map(previos.map((p) => [p.indice, p.stock_item_id ?? null]));
+
+  for (const c of cambios) {
+    if (cambioReciente(yaRegistrados, c.indice, momento)) continue;
+    const { error } = await admin.rpc("inv_registrar_cambio_toner", {
+      p_activo_id: l.id,
+      p_indice: c.indice,
+      p_suministro: c.nombre,
+      p_stock_item_id: vinculo.get(c.indice) ?? null,
+      p_porcentaje_antes: c.antes,
+      p_porcentaje_despues: c.despues,
+      p_contador_paginas: l.contador_paginas,
+      p_detectado_at: momento,
+      p_detalle: detalleCambioToner(impresora, c.nombre, c.antes, c.despues, c.tipo),
+    });
+    if (error) console.error("[impresoras] no se pudo registrar el cambio de tóner", error.message);
+  }
+}
 
 async function guardarLectura(admin: Admin, l: LecturaImpresora, ahora: Date): Promise<boolean> {
   const momento = momentoLectura(l.leida_at, ahora);
@@ -38,10 +96,20 @@ async function guardarLectura(admin: Admin, l: LecturaImpresora, ahora: Date): P
     .eq("activo_id", l.id);
   if (errorImpresora) return false;
 
-  const { error: errorBorrar } = await admin.from("inv_impresora_suministros").delete().eq("activo_id", l.id);
-  if (errorBorrar) return false;
+  // The supplies before this reading ("*": stock_item_id may not exist yet).
+  const { data: antes, error: errorAntes } = await admin.from("inv_impresora_suministros").select("*").eq("activo_id", l.id);
+  if (errorAntes) return false;
+  const previos = (antes ?? []) as SuministroPrevio[];
+
+  const nuevos = new Set(l.suministros.map((s) => s.indice));
+  const ausentes = previos.map((p) => p.indice).filter((i) => !nuevos.has(i));
+  if (ausentes.length > 0) {
+    const { error: errorBorrar } = await admin.from("inv_impresora_suministros").delete().eq("activo_id", l.id).in("indice", ausentes);
+    if (errorBorrar) return false;
+  }
   if (l.suministros.length > 0) {
-    const { error } = await admin.from("inv_impresora_suministros").insert(
+    // Upsert without stock_item_id: the link TI set on each supply stays.
+    const { error } = await admin.from("inv_impresora_suministros").upsert(
       l.suministros.map((s) => ({
         activo_id: l.id,
         indice: s.indice,
@@ -53,6 +121,7 @@ async function guardarLectura(admin: Admin, l: LecturaImpresora, ahora: Date): P
         capacidad: s.capacidad,
         actualizado_at: momento,
       })),
+      { onConflict: "activo_id,indice" },
     );
     if (error) return false;
   }
@@ -66,7 +135,14 @@ async function guardarLectura(admin: Admin, l: LecturaImpresora, ahora: Date): P
     },
     { onConflict: "activo_id,fecha" },
   );
-  return !errorDia;
+  if (errorDia) return false;
+
+  try {
+    await registrarCambios(admin, l, previos, momento);
+  } catch (e) {
+    console.error("[impresoras] error al revisar los cambios de tóner", e);
+  }
+  return true;
 }
 
 export async function POST(request: Request) {

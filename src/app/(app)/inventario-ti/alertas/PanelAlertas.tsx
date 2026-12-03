@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { Bell, CalendarClock, ChevronRight, ClipboardList, Droplets, FileText, KeyRound, Package, Printer, ReceiptText, Send, UserX } from "lucide-react";
+import { Bell, CalendarClock, ChevronRight, ClipboardList, Droplets, FileText, KeyRound, Package, PackageX, Printer, ReceiptText, Send, UserX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { PermisosInventario } from "@/lib/inventario/tipos";
@@ -19,6 +19,7 @@ const ICONO: Record<TipoAlerta, typeof Bell> = {
   stock: Package,
   toner: Droplets,
   impresora: Printer,
+  sin_existencia: PackageX,
 };
 
 // "Alertas" in the inventory header (user, 2026-12-01): one place for
@@ -147,7 +148,13 @@ export function PanelAlertas({
                         <span className="block text-sm font-medium">{a.titulo}</span>
                         <span className="block text-xs text-muted-foreground">{a.detalle}</span>
                       </span>
-                      <ChevronRight className="mt-1.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+                      {a.accion ? (
+                        <span className="mt-0.5 shrink-0 rounded-full border border-amber-300 px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-amber-800 dark:border-amber-800 dark:text-amber-300">
+                          {a.accion}
+                        </span>
+                      ) : (
+                        <ChevronRight className="mt-1.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+                      )}
                     </>
                   );
                   const clase = "flex w-full items-start gap-3 px-4 py-2.5 text-left hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none";

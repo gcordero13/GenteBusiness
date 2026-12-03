@@ -1,11 +1,11 @@
-import type { DatosImpresoras, Impresora, Suministro } from "@/lib/inventario/impresoras";
+import type { CambioToner, DatosImpresoras, Impresora, Suministro, TonerStock } from "@/lib/inventario/impresoras";
 
 // Shared sample data for the Impresoras component tests (real printer names
 // and addresses, invented suppliers and people).
 
 const hace = (min: number, desde = Date.now()) => new Date(desde - min * 60_000).toISOString();
 
-const s = (indice: number, nombre: string, color: Suministro["color"], porcentaje: number | null, tipo: Suministro["tipo"] = "toner"): Suministro => ({
+const s = (indice: number, nombre: string, color: Suministro["color"], porcentaje: number | null, tipo: Suministro["tipo"] = "toner", stockItemId: string | null = null): Suministro => ({
   indice,
   nombre,
   tipo,
@@ -13,6 +13,7 @@ const s = (indice: number, nombre: string, color: Suministro["color"], porcentaj
   porcentaje,
   nivel: porcentaje,
   capacidad: porcentaje === null ? null : 100,
+  stockItemId,
 });
 
 export function impresoraPrueba(over: Partial<Impresora> = {}): Impresora {
@@ -44,7 +45,13 @@ export function impresoraPrueba(over: Partial<Impresora> = {}): Impresora {
     contadorPaginas: 45210,
     error: null,
     createdAt: hace(60 * 24 * 30),
-    suministros: [s(1, "Black Toner", "negro", 62), s(2, "Cyan Toner", "cian", 9), s(3, "Magenta Toner", "magenta", 48), s(4, "Yellow Toner", "amarillo", 71), s(5, "Waste Toner Bottle", null, null, "residuos")],
+    suministros: [
+      s(1, "Black Toner", "negro", 62, "toner", "stk-1"),
+      s(2, "Cyan Toner", "cian", 9, "toner", "stk-2"),
+      s(3, "Magenta Toner", "magenta", 96, "toner", "stk-7"),
+      s(4, "Yellow Toner", "amarillo", 71),
+      s(5, "Waste Toner Bottle", null, null, "residuos"),
+    ],
     ...over,
   };
 }
@@ -64,7 +71,7 @@ export function impresorasPrueba(): Impresora[] {
       ultimaLecturaAt: hace(14),
       ultimaRespuestaAt: hace(14),
       alertas: ["Poco tóner"],
-      suministros: [s(1, "Print Cartridge Black IM 430", "negro", 8), s(2, "Waste Toner Box", null, 80, "residuos")],
+      suministros: [s(1, "Print Cartridge Black IM 430", "negro", 8, "toner", "stk-3"), s(2, "Waste Toner Box", null, 80, "residuos")],
     }),
     impresoraPrueba({
       activoId: "imp-3",
@@ -80,7 +87,7 @@ export function impresorasPrueba(): Impresora[] {
       contadorPaginas: 87410,
       ultimaLecturaAt: hace(3),
       ultimaRespuestaAt: hace(3),
-      suministros: [s(1, "Print Cartridge Black IM 430", "negro", 41), s(2, "Waste Toner Box", null, null, "residuos")],
+      suministros: [s(1, "Print Cartridge Black IM 430", "negro", 41, "toner", "stk-3"), s(2, "Waste Toner Box", null, null, "residuos")],
     }),
     impresoraPrueba({
       activoId: "imp-4",
@@ -115,8 +122,43 @@ export function impresorasPrueba(): Impresora[] {
       ultimaLecturaAt: hace(4),
       ultimaRespuestaAt: hace(60 * 24 * 3 + 120),
       error: "Sin respuesta SNMP (2 s, 2 reintentos)",
-      suministros: [s(1, "Black Toner MLT-D111S", "negro", 22)],
+      suministros: [s(1, "Black Toner MLT-D111S", "negro", 22, "toner", "stk-4")],
     }),
+  ];
+}
+
+/** Warehouse consumables (Consumibles tab). */
+export function stockPrueba(): TonerStock[] {
+  return [
+    { id: "stk-1", nombre: "Tóner negro RICOH IM C300", modelo: "842381", compatibleCon: "RICOH IM C300", total: 3, minimo: 2, activo: true },
+    { id: "stk-2", nombre: "Tóner cian RICOH IM C300", modelo: "842384", compatibleCon: "RICOH IM C300", total: 2, minimo: 1, activo: true },
+    { id: "stk-7", nombre: "Tóner magenta RICOH IM C300", modelo: "842383", compatibleCon: "RICOH IM C300", total: 0, minimo: 1, activo: true },
+    { id: "stk-3", nombre: "Print Cartridge IM 430", modelo: "418127", compatibleCon: "RICOH IM 430", total: 1, minimo: 2, activo: true },
+    { id: "stk-4", nombre: "Tóner Samsung MLT-D111S", modelo: "MLT-D111S", compatibleCon: "Samsung Xpress M2020", total: 2, minimo: 1, activo: true },
+    { id: "stk-5", nombre: "Tinta cian Epson T05A2", modelo: "T05A2", compatibleCon: "EPSON WorkForce Enterprise EM-C8100", total: 2, minimo: 1, activo: true },
+    { id: "stk-6", nombre: "Papel térmico 80 mm", modelo: null, compatibleCon: null, total: 20, minimo: 5, activo: true },
+  ];
+}
+
+/** Cartridge changes detected by the agent, newest first. */
+export function cambiosPrueba(): CambioToner[] {
+  const c = (o: Partial<CambioToner> & Pick<CambioToner, "id" | "activoId" | "indice" | "suministro" | "detectadoAt">): CambioToner => ({
+    stockItemId: null,
+    porcentajeAntes: 6,
+    porcentajeDespues: 100,
+    contadorPaginas: null,
+    paginasRendidas: null,
+    movimientoId: null,
+    sinExistencia: false,
+    regularizadoAt: null,
+    ...o,
+  });
+  return [
+    c({ id: "cam-1", activoId: "imp-1", indice: 3, suministro: "Magenta Toner", stockItemId: "stk-7", porcentajeAntes: 12, porcentajeDespues: 98, contadorPaginas: 45100, paginasRendidas: 6230, detectadoAt: hace(60 * 5), movimientoId: "mov-2", sinExistencia: true }),
+    c({ id: "cam-2", activoId: "imp-4", indice: 2, suministro: "Cyan Ink T05A2", porcentajeAntes: 8, porcentajeDespues: 100, contadorPaginas: 22950, detectadoAt: hace(60 * 26), sinExistencia: true }),
+    c({ id: "cam-3", activoId: "imp-1", indice: 1, suministro: "Black Toner", stockItemId: "stk-1", porcentajeAntes: 4, porcentajeDespues: 100, contadorPaginas: 41870, paginasRendidas: 8420, detectadoAt: hace(60 * 24 * 12), movimientoId: "mov-1" }),
+    c({ id: "cam-4", activoId: "imp-1", indice: 2, suministro: "Cyan Toner", stockItemId: "stk-2", porcentajeAntes: 9, porcentajeDespues: 100, contadorPaginas: 38870, detectadoAt: hace(60 * 24 * 30), movimientoId: "mov-0", sinExistencia: true, regularizadoAt: hace(60 * 24 * 29) }),
+    c({ id: "cam-5", activoId: "imp-1", indice: 1, suministro: "Black Toner", stockItemId: "stk-1", porcentajeAntes: 2, porcentajeDespues: 100, contadorPaginas: 33450, detectadoAt: hace(60 * 24 * 41), movimientoId: "mov-00" }),
   ];
 }
 
@@ -162,11 +204,14 @@ export function datosPrueba(over: Partial<DatosImpresoras> = {}): DatosImpresora
       },
     ],
     ubicaciones: [
-      { id: "z-alm", nombre: "Almacén TI" },
-      { id: "z-ofi", nombre: "Oficina principal" },
-      { id: "z-rrhh", nombre: "Recursos Humanos" },
-      { id: "z-tec", nombre: "Tecnología" },
+      { id: "z-alm", nombre: "Almacén TI", descripcion: "Primer piso, cuarto de servidores" },
+      { id: "z-ofi", nombre: "Oficina principal", descripcion: "Recepción y gerencia" },
+      { id: "z-rrhh", nombre: "Recursos Humanos", descripcion: "Piso 2" },
+      { id: "z-tec", nombre: "Tecnología", descripcion: null },
+      { id: "z-cont", nombre: "Contabilidad", descripcion: "Piso 2, junto a RRHH" },
     ],
+    stock: stockPrueba(),
+    cambios: cambiosPrueba(),
     contactos: [
       { id: "c-maria", nombre: "María Pérez", departamento: "Kexford" },
       { id: "c-juan", nombre: "Juan Rodríguez", departamento: "Contabilidad" },

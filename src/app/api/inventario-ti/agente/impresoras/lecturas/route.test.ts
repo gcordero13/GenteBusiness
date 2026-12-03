@@ -140,7 +140,91 @@ describe("POST /api/inventario-ti/agente/impresoras/lecturas", () => {
   });
 
   it("answers 500 when a write fails", async () => {
-    fake.fallar("inv_impresora_suministros", "insert");
+    fake.fallar("inv_impresora_suministros", "upsert");
     expect((await llamar({ lecturas: [lecturaOk()] })).status).toBe(500);
+  });
+});
+
+describe("cartridge changes (toner in the warehouse)", () => {
+  const rpcs = () => fake.operaciones.filter((o) => o.op === "rpc");
+  // The previous reading: Black at 8 % linked to a stock item, Cyan at 30 % unlinked, waste box at 5 %.
+  beforeEach(() => {
+    fake.db.inv_impresora_suministros = [
+      { activo_id: A1, indice: 1, nombre: "Black Toner", tipo: "toner", color: "negro", porcentaje: 8, stock_item_id: "stk-1" },
+      { activo_id: A1, indice: 2, nombre: "Cyan Toner", tipo: "toner", color: "cian", porcentaje: 30, stock_item_id: null },
+      { activo_id: A1, indice: 3, nombre: "Waste Toner Box", tipo: "residuos", color: null, porcentaje: 5, stock_item_id: null },
+    ];
+    fake.db.inv_activos = [{ id: A1, nombre: "RICOH IM C300 Tecnología" }];
+    fake.db.inv_impresora_cambios = [];
+    fake.alLlamar("inv_registrar_cambio_toner", () => ({ cambio_id: "cam-1", movimiento_id: "mov-1", sin_existencia: false }));
+  });
+
+  const lectura = (black: number, cyan: number, waste = 5) =>
+    lecturaOk({
+      suministros: [
+        { indice: 1, nombre: "Black Toner", tipo: "toner", color: "negro", nivel: black, capacidad: 100, porcentaje: black },
+        { indice: 2, nombre: "Cyan Toner", tipo: "toner", color: "cian", nivel: cyan, capacidad: 100, porcentaje: cyan },
+        { indice: 3, nombre: "Waste Toner Box", tipo: "residuos", color: null, nivel: waste, capacidad: 100, porcentaje: waste },
+      ],
+    });
+
+  it("records a LOW → FULL change with its linked stock item and keeps the link on the supply", async () => {
+    expect((await llamar({ lecturas: [lectura(100, 30)] })).status).toBe(200);
+    expect(rpcs()).toEqual([
+      {
+        tabla: "inv_registrar_cambio_toner",
+        op: "rpc",
+        valores: {
+          p_activo_id: A1,
+          p_indice: 1,
+          p_suministro: "Black Toner",
+          p_stock_item_id: "stk-1",
+          p_porcentaje_antes: 8,
+          p_porcentaje_despues: 100,
+          p_contador_paginas: 45210,
+          p_detectado_at: "2026-12-03T03:30:00.000Z",
+          p_detalle: "Cambio de tóner detectado en RICOH IM C300 Tecnología (Black Toner): de 8 % a 100 %",
+        },
+      },
+    ]);
+    // The supplies were saved first, and the link TI set survives the reading.
+    const negro = fake.db.inv_impresora_suministros.find((x) => x.activo_id === A1 && x.indice === 1)!;
+    expect(negro).toMatchObject({ porcentaje: 100, stock_item_id: "stk-1" });
+    expect(rpcs()).toHaveLength(1);
+    const orden = fake.operaciones.map((o) => `${o.tabla}:${o.op}`);
+    expect(orden.indexOf("inv_impresora_suministros:upsert")).toBeLessThan(orden.indexOf("inv_registrar_cambio_toner:rpc"));
+  });
+
+  it("an unlinked supply is still recorded (the function marks it sin existencia)", async () => {
+    await llamar({ lecturas: [lectura(9, 95)] });
+    expect(rpcs().map((o) => o.valores)).toEqual([expect.objectContaining({ p_indice: 2, p_stock_item_id: null, p_porcentaje_antes: 30, p_porcentaje_despues: 95 })]);
+  });
+
+  it("does nothing when no cartridge went from low to full (waste boxes never count)", async () => {
+    await llamar({ lecturas: [lectura(85, 31, 100)] });
+    expect(rpcs()).toHaveLength(0);
+    fake.db.inv_impresora_suministros[0].porcentaje = 45;
+    await llamar({ lecturas: [lectura(100, 31)] });
+    expect(rpcs()).toHaveLength(0);
+  });
+
+  it("ignores a reading posted again within 6 h of a recorded change", async () => {
+    fake.db.inv_impresora_cambios = [{ id: "cam-0", activo_id: A1, suministro_indice: 1, detectado_at: "2026-12-03T01:00:00.000Z" }];
+    await llamar({ lecturas: [lectura(100, 30)] });
+    expect(rpcs()).toHaveLength(0);
+    // Older than 6 h: a new change.
+    fake.db.inv_impresora_cambios = [{ id: "cam-0", activo_id: A1, suministro_indice: 1, detectado_at: "2026-12-02T20:00:00.000Z" }];
+    fake.db.inv_impresora_suministros[0].porcentaje = 8;
+    await llamar({ lecturas: [lectura(100, 30)] });
+    expect(rpcs()).toHaveLength(1);
+  });
+
+  it("a failed change never loses the reading", async () => {
+    fake.fallar("inv_registrar_cambio_toner", "rpc");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect((await llamar({ lecturas: [lectura(100, 30)] })).status).toBe(200);
+    expect(fake.db.inv_impresora_suministros.find((x) => x.indice === 1)).toMatchObject({ porcentaje: 100 });
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
   });
 });
