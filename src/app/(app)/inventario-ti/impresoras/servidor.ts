@@ -1,7 +1,7 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import type { DatosImpresoras, PermisosImpresoras, Proveedor, Zona } from "@/lib/inventario/impresoras";
-import { leerCambios, leerCotizaciones, leerImpresoras, leerStockToner, nombreContacto, type Admin } from "@/lib/inventario/impresorasServidor";
+import { fechasSinMonitoreo, leerCambios, leerCotizaciones, leerImpresoras, leerStockToner, nombreContacto, type Admin } from "@/lib/inventario/impresorasServidor";
 
 // Server-side pieces of the Impresoras tab's actions (Inventario de TI,
 // 2026-12-02). Reading needs "Ver" on inventario_ti; every write "Editar".
@@ -94,14 +94,19 @@ export async function cargarDatos(admin: Admin, permisos: PermisosImpresoras, us
   ]);
 
   const monitoreadas = new Set(impresoras.filter((i) => i.activa).map((i) => i.activoId));
-  const { data: activos } = categoriaId
-    ? await admin.from("inv_activos").select("id, etiqueta, nombre, modelo, estado").eq("categoria_id", categoriaId).order("nombre")
-    : { data: [] };
+  const [{ data: activos }, sinMonitoreo] = await Promise.all([
+    categoriaId ? admin.from("inv_activos").select("id, etiqueta, nombre, modelo, estado").eq("categoria_id", categoriaId).order("nombre") : Promise.resolve({ data: [] }),
+    // "No monitoreadas": since when (the "Dejar de monitorear" event).
+    fechasSinMonitoreo(
+      admin,
+      impresoras.filter((i) => !i.activa).map((i) => i.activoId),
+    ),
+  ]);
   const depto = new Map(((departamentos.data ?? []) as { id: string; name: string }[]).map((d) => [d.id, d.name]));
 
   return {
     permisos,
-    impresoras,
+    impresoras: impresoras.map((i) => (i.activa ? i : { ...i, desactivadaAt: sinMonitoreo.get(i.activoId) ?? null })),
     proveedores: ((proveedores.data ?? []) as ProveedorRow[]).map(aProveedor),
     cotizaciones,
     ubicaciones: ((ubicaciones.data ?? []) as { id: string; nombre: string; descripcion?: string | null }[]).map((u): Zona => ({ id: u.id, nombre: u.nombre, descripcion: u.descripcion ?? null })),

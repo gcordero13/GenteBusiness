@@ -107,6 +107,42 @@ export function opcionesStock(stock: TonerStock[], modeloImpresora: string | nul
   return { compatibles, otros: visibles.filter((i) => !ids.has(i.id)) };
 }
 
+// ── Assigning a consumable from the warehouse side (2026-12-03) ───────────
+
+/** A monitored printer and its cartridges, for "Asignar a impresora" in Consumibles. */
+export interface ImpresoraParaStock {
+  activoId: string;
+  nombre: string;
+  modelo: string | null;
+  modeloReportado: string | null;
+  ip: string;
+  ubicacion: string | null;
+  /** Only the supplies that can be linked (toner, ink, drum). */
+  suministros: Suministro[];
+}
+
+/**
+ * The printers to offer for a warehouse item: the ones whose model the item
+ * is compatible with first (its "compatible con", model or name; the
+ * printer's inventory model, else the reported one), then the rest; each
+ * group by name.
+ */
+export function impresorasParaConsumible(
+  impresoras: ImpresoraParaStock[],
+  item: Pick<TonerStock, "nombre" | "modelo" | "compatibleCon">,
+): { compatibles: ImpresoraParaStock[]; otras: ImpresoraParaStock[] } {
+  const ordenadas = [...impresoras].sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
+  // The inventory's model, else the one the printer reports (like the printer's panel).
+  const encaja = (i: ImpresoraParaStock) => stockCompatible(item, i.modelo ?? i.modeloReportado);
+  return { compatibles: ordenadas.filter(encaja), otras: ordenadas.filter((i) => !encaja(i)) };
+}
+
+/** A supply against the item being assigned: already uses it, uses another item, or free. */
+export function vinculoSuministro(s: Pick<Suministro, "stockItemId">, itemId: string): "este" | "otro" | "libre" {
+  if (!s.stockItemId) return "libre";
+  return s.stockItemId === itemId ? "este" : "otro";
+}
+
 /** "3 disponibles" / "1 disponible" / "Sin existencia". */
 export function textoDisponibles(total: number): string {
   if (total <= 0) return "Sin existencia";

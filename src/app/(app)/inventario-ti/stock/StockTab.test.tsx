@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DatosStock, ItemStock } from "@/lib/inventario/stock";
+import type { ImpresoraParaStock } from "@/lib/inventario/impresorasStock";
 import type { Contacto, PermisosInventario } from "@/lib/inventario/tipos";
 
 const acciones = vi.hoisted(() => ({
@@ -15,7 +16,13 @@ const acciones = vi.hoisted(() => ({
   accesoriosDePersona: vi.fn(),
 }));
 
+const impresoras = vi.hoisted(() => ({
+  impresorasParaStock: vi.fn(),
+  vincularStock: vi.fn(),
+}));
+
 vi.mock("./actions", () => acciones);
+vi.mock("../impresoras/actions", () => impresoras);
 vi.mock("@/components/Guardado", () => ({ mostrarGuardado: vi.fn() }));
 
 const { StockTab } = await import("./StockTab");
@@ -242,5 +249,130 @@ describe("StockTab", () => {
     expect(screen.queryByRole("button", { name: /Nuevo accesorio/ })).toBeNull();
     expect(within(panel).queryByRole("button", { name: /Entrada/ })).toBeNull();
     expect(within(panel).queryByRole("button", { name: /Devolver/ })).toBeNull();
+  });
+
+  describe("Asignar a impresora (consumables)", () => {
+    const suministro = (indice: number, nombre: string, color: "negro" | "cian" | null, porcentaje: number | null, stockItemId: string | null = null, tipo: "toner" | "tambor" = "toner") => ({
+      indice,
+      nombre,
+      tipo,
+      color,
+      porcentaje,
+      nivel: porcentaje,
+      capacidad: 100,
+      stockItemId,
+    });
+    const IMPRESORAS: ImpresoraParaStock[] = [
+      {
+        activoId: "ricoh",
+        nombre: "RICOH IM C300",
+        modelo: "RICOH IM C300",
+        modeloReportado: null,
+        ip: "192.168.30.136",
+        ubicacion: "Tecnología",
+        suministros: [suministro(1, "Black Toner", "negro", 62), suministro(2, "Cyan Toner", "cian", 9)],
+      },
+      {
+        activoId: "hp",
+        nombre: "HP Contabilidad",
+        modelo: "HP LaserJet M404",
+        modeloReportado: null,
+        ip: "192.168.30.88",
+        ubicacion: "Contabilidad",
+        suministros: [suministro(1, "Black Cartridge HP CF258A", "negro", 47), suministro(2, "Imaging Drum", null, 80, "p", "tambor")],
+      },
+    ];
+
+    beforeEach(() => {
+      impresoras.impresorasParaStock.mockResolvedValue(IMPRESORAS);
+      impresoras.vincularStock.mockResolvedValue({});
+    });
+
+    it("links the item to a printer's cartridge, compatible printers first", async () => {
+      acciones.cargarStock.mockResolvedValue(consumibles());
+      montar("consumible");
+      const panel = await abrir("Tóner HP 58A");
+      fireEvent.click(within(panel).getByRole("button", { name: /Asignar a impresora/ }));
+      const select = (await within(panel).findByLabelText("Impresora")) as HTMLSelectElement;
+      // The compatible HP comes first, in its own group, and is preselected.
+      const grupos = [...select.querySelectorAll("optgroup")].map((g) => [g.label, [...g.querySelectorAll("option")].map((o) => o.textContent)]);
+      expect(grupos).toEqual([
+        ["Compatibles con HP LaserJet M404", ["HP Contabilidad · Contabilidad"]],
+        ["Otras impresoras", ["RICOH IM C300 · Tecnología"]],
+      ]);
+      expect(select.value).toBe("hp");
+      expect(within(panel).getByText(/se descuenta 1 unidad de/)).toHaveTextContent(
+        "Cuando el agente detecte que se cambió ese cartucho, se descuenta 1 unidad de Tóner HP 58A automáticamente.",
+      );
+      // The drum already uses another item: it says which.
+      expect(within(panel).getByText("Ahora: Papel térmico")).toBeTruthy();
+      const asignar = within(panel).getByRole("button", { name: "Asignar" }) as HTMLButtonElement;
+      expect(asignar.disabled).toBe(true);
+      fireEvent.click(within(panel).getByRole("radio", { name: "Black Cartridge HP CF258A (47 %)" }));
+      fireEvent.click(asignar);
+      await waitFor(() => expect(impresoras.vincularStock).toHaveBeenCalledWith("hp", 1, "t"));
+      await waitFor(() => expect(acciones.cargarStock).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(within(panel).queryByLabelText("Impresora")).toBeNull());
+    });
+
+    it("switches printers and warns when it replaces another item's link", async () => {
+      acciones.cargarStock.mockResolvedValue(consumibles());
+      montar("consumible");
+      const panel = await abrir("Tóner HP 58A");
+      fireEvent.click(within(panel).getByRole("button", { name: /Asignar a impresora/ }));
+      fireEvent.click(await within(panel).findByRole("radio", { name: "Imaging Drum (80 %)" }));
+      expect(within(panel).getByText(/Reemplaza el vínculo con Papel térmico/)).toBeTruthy();
+      fireEvent.change(within(panel).getByLabelText("Impresora"), { target: { value: "ricoh" } });
+      expect(within(panel).getByRole("radio", { name: "Cyan Toner (9 %)" })).toBeTruthy();
+      expect(within(panel).queryByRole("radio", { name: "Imaging Drum (80 %)" })).toBeNull();
+      expect((within(panel).getByRole("button", { name: "Asignar" }) as HTMLButtonElement).disabled).toBe(true);
+    });
+
+    it("shows the link error and keeps the form", async () => {
+      impresoras.vincularStock.mockResolvedValue({ error: "Ese artículo del almacén está inactivo." });
+      acciones.cargarStock.mockResolvedValue(consumibles());
+      montar("consumible");
+      const panel = await abrir("Tóner HP 58A");
+      fireEvent.click(within(panel).getByRole("button", { name: /Asignar a impresora/ }));
+      fireEvent.click(await within(panel).findByRole("radio", { name: "Black Cartridge HP CF258A (47 %)" }));
+      fireEvent.click(within(panel).getByRole("button", { name: "Asignar" }));
+      expect(await within(panel).findByRole("alert")).toHaveTextContent("Ese artículo del almacén está inactivo.");
+      expect(acciones.cargarStock).toHaveBeenCalledTimes(1);
+    });
+
+    it("lists the printers that use it and unlinks one", async () => {
+      const d = consumibles();
+      d.usos = [
+        { itemId: "t", activoId: "i1", impresora: "HP Contabilidad", suministro: "Black Cartridge HP CF258A", indice: 1, color: "negro", porcentaje: 47, activa: true },
+        { itemId: "t", activoId: "i2", impresora: "HP Gerencia", suministro: "Black Cartridge HP CF258A", indice: 1, color: "negro", porcentaje: 5, activa: false },
+      ];
+      acciones.cargarStock.mockResolvedValue(d);
+      montar("consumible");
+      const panel = await abrir("Tóner HP 58A");
+      expect(within(panel).getByText("Lo usan (2 impresoras)")).toBeTruthy();
+      expect(within(panel).getByText("No monitoreada")).toBeTruthy();
+      fireEvent.click(within(panel).getByRole("button", { name: "Quitar de HP Gerencia (Black Cartridge HP CF258A)" }));
+      expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("¿Quitar Tóner HP 58A de Black Cartridge HP CF258A de HP Gerencia?"));
+      await waitFor(() => expect(impresoras.vincularStock).toHaveBeenCalledWith("i2", 1, null));
+      await waitFor(() => expect(acciones.cargarStock).toHaveBeenCalledTimes(2));
+    });
+
+    it("has neither 'Asignar a impresora' nor 'Quitar' without Editar", async () => {
+      const d = { ...consumibles(), permisos: SOLO_VER };
+      d.usos = [{ itemId: "t", activoId: "i1", impresora: "HP Contabilidad", suministro: "Black Cartridge HP CF258A", indice: 1, color: "negro", porcentaje: 47, activa: true }];
+      acciones.cargarStock.mockResolvedValue(d);
+      montar("consumible", SOLO_VER);
+      const panel = await abrir("Tóner HP 58A");
+      expect(within(panel).getByText("Lo usan (1 impresora)")).toBeTruthy();
+      expect(within(panel).queryByRole("button", { name: /Asignar a impresora/ })).toBeNull();
+      expect(within(panel).queryByRole("button", { name: /Quitar/ })).toBeNull();
+    });
+
+    it("isn't offered for accessories", async () => {
+      acciones.cargarStock.mockResolvedValue(accesorios());
+      montar("accesorio");
+      const panel = await abrir("Dock USB-C");
+      expect(within(panel).queryByRole("button", { name: /Asignar a impresora/ })).toBeNull();
+    });
   });
 });

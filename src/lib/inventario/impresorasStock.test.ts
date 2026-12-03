@@ -9,12 +9,15 @@ import {
   detalleCambioToner,
   detectarCambios,
   esCambioDeCartucho,
+  impresorasParaConsumible,
   opcionesStock,
   paginasRendidas,
   salidasSinExistencia,
   stockCompatible,
   suministroConStock,
   textoDisponibles,
+  vinculoSuministro,
+  type ImpresoraParaStock,
 } from "./impresorasStock";
 
 describe("cartridge change rule", () => {
@@ -147,5 +150,42 @@ describe("zones", () => {
 
   it("lists empty zones too for the Zonas view", () => {
     expect(agruparPorZona([], zonas, { vacias: true }).map((x) => x.zona?.nombre)).toEqual(["Almacén", "Contabilidad", "Recursos Humanos"]);
+  });
+});
+
+describe("assigning a consumable to a printer", () => {
+  const imp = (activoId: string, nombre: string, modelo: string | null, modeloReportado: string | null = null): ImpresoraParaStock => ({
+    activoId,
+    nombre,
+    modelo,
+    modeloReportado,
+    ip: "192.168.30.1",
+    ubicacion: null,
+    suministros: [],
+  });
+  const impresoras = [
+    imp("i1", "RICOH RRHH", "RICOH IM 430"),
+    imp("i2", "EPSON EM-C8100", "EPSON WorkForce Enterprise EM-C8100"),
+    imp("i3", "Kexford", null, "RICOH IM 430"),
+    imp("i4", "Almacén", "Samsung Xpress M2020", "RICOH IM 430"),
+  ];
+
+  it("offers the printers the item is compatible with first (the reported model only without an inventory one), each group by name", () => {
+    const r = impresorasParaConsumible(impresoras, { nombre: "Print Cartridge IM 430", modelo: "418127", compatibleCon: "RICOH IM 430" });
+    expect(r.compatibles.map((i) => i.activoId)).toEqual(["i3", "i1"]);
+    expect(r.otras.map((i) => i.activoId)).toEqual(["i4", "i2"]);
+  });
+
+  it("puts everything under 'otras' when nothing matches", () => {
+    const r = impresorasParaConsumible(impresoras, { nombre: "Papel térmico", modelo: null, compatibleCon: null });
+    expect(r.compatibles).toEqual([]);
+    expect(r.otras).toHaveLength(4);
+  });
+
+  it("tells whether a supply already uses the item, another one or none", () => {
+    expect(vinculoSuministro({ stockItemId: "stk-1" }, "stk-1")).toBe("este");
+    expect(vinculoSuministro({ stockItemId: "stk-2" }, "stk-1")).toBe("otro");
+    expect(vinculoSuministro({ stockItemId: null }, "stk-1")).toBe("libre");
+    expect(vinculoSuministro({}, "stk-1")).toBe("libre");
   });
 });

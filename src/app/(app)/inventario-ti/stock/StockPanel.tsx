@@ -13,11 +13,12 @@ import type { Contacto, PermisosInventario } from "@/lib/inventario/tipos";
 import { cn } from "@/lib/utils";
 import { Avatar, fecha, Insignia, Panel } from "../piezas";
 import { ajustarStock, asignarAccesorio, devolverAccesorio, registrarEntrada, registrarSalida } from "./actions";
+import { AsignarImpresora, UsosImpresoras } from "./AsignarImpresora";
 
 const CAMPO = "h-9 w-full rounded-lg border border-input bg-background px-2.5 text-sm";
 const BOTON = "bg-[#036E6C] text-white hover:bg-[#036E6C]/90";
 
-type Accion = "entrada" | "salida" | "asignar" | "ajuste";
+type Accion = "entrada" | "salida" | "asignar" | "ajuste" | "impresora";
 
 function Dato({ etiqueta, valor }: { etiqueta: string; valor: React.ReactNode }) {
   return (
@@ -197,6 +198,12 @@ export function StockPanel({
                   Asignar a persona
                 </Button>
               )}
+              {!esAccesorio && item.activo && (
+                <Button size="sm" variant={accion === "impresora" ? "default" : "outline"} className="gap-1.5" onClick={() => abrir("impresora")}>
+                  <Printer className="size-4" aria-hidden />
+                  Asignar a impresora
+                </Button>
+              )}
               {permisos.administrar && (
                 <Button size="sm" variant={accion === "ajuste" ? "default" : "outline"} className="gap-1.5" onClick={() => abrir("ajuste")}>
                   <Scale className="size-4" aria-hidden />
@@ -209,7 +216,18 @@ export function StockPanel({
               </Button>
             </div>
 
-            {accion && (
+            {accion === "impresora" && (
+              <AsignarImpresora
+                item={item}
+                nombreItem={(id) => datos.items.find((i) => i.id === id)?.nombre}
+                onCancelar={() => setAccion(null)}
+                onAsignado={async () => {
+                  setAccion(null);
+                  await onCambio();
+                }}
+              />
+            )}
+            {accion && accion !== "impresora" && (
               <div className="space-y-2.5 rounded-xl border bg-muted/30 p-3">
                 {accion === "asignar" && (
                   <div className="space-y-1.5">
@@ -322,21 +340,7 @@ export function StockPanel({
           </section>
         )}
 
-        {usos.length > 0 && (
-          <section className="space-y-2">
-            <h3 className="text-[13px] font-semibold">Lo usan ({usos.length === 1 ? "1 impresora" : `${usos.length} impresoras`})</h3>
-            <ul className="divide-y rounded-lg border text-sm">
-              {usos.map((u) => (
-                <li key={`${u.activoId}:${u.suministro}`} className="flex items-center gap-2 px-3 py-2">
-                  <Printer className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                  <span className="min-w-0 flex-1 truncate font-medium">{u.impresora}</span>
-                  <span className="min-w-0 truncate text-xs text-muted-foreground">{u.suministro}</span>
-                </li>
-              ))}
-            </ul>
-            <p className="text-xs text-muted-foreground">Cuando el agente detecta un cambio de cartucho en una de ellas, se registra la salida de 1 unidad.</p>
-          </section>
-        )}
+        <UsosImpresoras item={item} usos={usos} puedeEditar={permisos.editar} onCambio={onCambio} />
 
         <section className="space-y-2">
           <h3 className="text-[13px] font-semibold">Detalles</h3>

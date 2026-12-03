@@ -5,6 +5,7 @@
 // Pure: the server actions and the UI share these rules.
 
 import { aPesos, type Moneda } from "./costos";
+import type { ColorSuministro } from "./impresoras";
 import type { PermisosInventario } from "./tipos";
 
 export type TipoStock = "accesorio" | "consumible";
@@ -64,6 +65,12 @@ export interface UsoImpresora {
   activoId: string;
   impresora: string;
   suministro: string;
+  /** The supply's index on the printer (to unlink it). */
+  indice?: number;
+  color?: ColorSuministro | null;
+  porcentaje?: number | null;
+  /** false = the printer is no longer monitored. */
+  activa?: boolean;
 }
 
 export interface DatosStock {

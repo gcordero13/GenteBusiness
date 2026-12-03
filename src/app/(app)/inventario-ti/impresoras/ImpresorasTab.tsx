@@ -13,6 +13,7 @@ import { CotizacionesVista } from "./CotizacionesVista";
 import { CotizarDialog } from "./CotizarDialog";
 import { ImpresoraDialog } from "./ImpresoraDialog";
 import { ImpresoraPanel } from "./ImpresoraPanel";
+import { NoMonitoreadas } from "./NoMonitoreadas";
 import { BOTON_PRIMARIO, CAMPO, ChipEnCotizacion, FOCO, Kpi, Muestra, useAhora } from "./piezas";
 import { ProveedoresVista } from "./ProveedoresVista";
 import { TarjetaImpresora } from "./TarjetaImpresora";
@@ -74,12 +75,17 @@ export function ImpresorasTab({
   const abiertas = useMemo(() => clavesEnCotizacion(datos?.cotizaciones ?? []), [datos]);
   const bajos = useMemo(() => suministrosBajos(datos?.impresoras ?? [], abiertas), [datos, abiertas]);
   const resumen = useMemo(() => (datos ? resumenImpresoras(datos.impresoras, datos.cotizaciones, ahora ?? 0) : null), [datos, ahora]);
-  const visibles = useMemo(() => {
+  // Search and zone apply to the monitored printers and to "No monitoreadas".
+  const buscadas = useMemo(() => {
     const t = sinAcentos(q.trim());
     return (datos?.impresoras ?? [])
-      .filter((i) => i.activa)
       .filter((i) => !t || sinAcentos(`${i.nombre} ${i.modelo ?? ""} ${i.ip} ${i.ubicacion ?? ""} ${i.persona ?? ""} ${i.proveedor ?? ""}`).includes(t))
-      .filter((i) => !zona || (zona === SIN_ZONA ? !i.ubicacionId : i.ubicacionId === zona))
+      .filter((i) => !zona || (zona === SIN_ZONA ? !i.ubicacionId : i.ubicacionId === zona));
+  }, [datos, q, zona]);
+  const inactivas = useMemo(() => buscadas.filter((i) => !i.activa), [buscadas]);
+  const visibles = useMemo(() => {
+    return buscadas
+      .filter((i) => i.activa)
       .filter((i) =>
         filtro === "bajo"
           ? i.suministros.some((s) => estadoSuministro(s.porcentaje, i.umbral) === "bajo")
@@ -87,7 +93,7 @@ export function ImpresorasTab({
             ? conexionImpresora(i, ahora ?? 0) === "en_linea"
             : true,
       );
-  }, [datos, q, filtro, zona, ahora]);
+  }, [buscadas, filtro, ahora]);
   const pendientes = useMemo(() => salidasSinExistencia(datos?.cambios ?? []), [datos]);
 
   if (datos === undefined) return <p className="text-sm text-muted-foreground">Cargando impresoras…</p>;
@@ -284,7 +290,9 @@ export function ImpresorasTab({
             <p className="text-sm text-muted-foreground">
               {r.monitoreadas === 0
                 ? "Todavía no hay impresoras monitoreadas. Agrega una con su IP y el agente del servidor leerá su nivel de tóner."
-                : "Ninguna impresora coincide con la búsqueda."}
+                : inactivas.length > 0 && !filtro
+                  ? "Ninguna impresora monitoreada coincide con la búsqueda."
+                  : "Ninguna impresora coincide con la búsqueda."}
             </p>
           </div>
         ) : agrupar ? (
@@ -319,6 +327,8 @@ export function ImpresorasTab({
       ) : (
         <ProveedoresVista proveedores={datos.proveedores} impresoras={datos.impresoras} puedeEditar={puedeEditar} onCambio={recargar} />
       )}
+
+      {vista === "impresoras" && !filtro && <NoMonitoreadas impresoras={inactivas} puedeEditar={puedeEditar} onAbrir={setPanelId} onCambio={recargar} />}
 
       {panel && (
         <ImpresoraPanel

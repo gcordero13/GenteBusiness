@@ -28,6 +28,8 @@ const {
   editarProveedor,
   monitorearActivo,
   quitarMonitoreo,
+  reactivarMonitoreo,
+  impresorasParaStock,
   vincularStock,
   crearTonerAlmacen,
   registrarEntradaFaltante,
@@ -183,6 +185,7 @@ describe("printers", () => {
     expect((await editarImpresora("a1", { ...base, nombre: "X" })).error).toMatch(/permiso/);
     expect((await monitorearActivo("a3", base)).error).toMatch(/permiso/);
     expect((await quitarMonitoreo("a1")).error).toMatch(/permiso/);
+    expect((await reactivarMonitoreo("a2")).error).toMatch(/permiso/);
     expect((await asignarProveedor("a1", "p2")).error).toMatch(/permiso/);
     expect((await crearProveedor({ nombre: "X" })).error).toMatch(/permiso/);
     expect((await editarProveedor("p1", { nombre: "X" })).error).toMatch(/permiso/);
@@ -253,6 +256,41 @@ describe("printers", () => {
     expect((await quitarMonitoreo("a1")).error).toBeUndefined();
     expect(fake.db.inv_impresoras[0].activa).toBe(false);
     expect((await quitarMonitoreo("nada")).error).toMatch(/ya no existe/);
+  });
+
+  it("monitors a printer again as it was, so the agent reads it at once", async () => {
+    expect((await reactivarMonitoreo("a2")).error).toBeUndefined();
+    const fila = fake.db.inv_impresoras.find((i) => i.activo_id === "a2")!;
+    expect(fila).toMatchObject({ activa: true, ip: "192.168.31.66", contacto_id: "c1" });
+    // actualizado_at after the last reading → leer_ya for the agent.
+    expect(fila.actualizado_at).not.toBe("2026-12-01T00:00:00Z");
+    expect(Date.now() - Date.parse(String(fila.actualizado_at))).toBeLessThan(60_000);
+    expect(fake.db.inv_eventos).toEqual([expect.objectContaining({ activo_id: "a2", tipo: "editado", detalle: "Se volvió a monitorear la impresora en 192.168.31.66" })]);
+    expect((await reactivarMonitoreo("a2")).error).toBe("Esa impresora ya se está monitoreando.");
+    expect((await reactivarMonitoreo("nada")).error).toMatch(/ya no existe/);
+  });
+
+  it("refuses to monitor again while another monitored printer has its IP, or when the asset was sold", async () => {
+    fake.db.inv_impresoras[0].ip = "192.168.31.66";
+    expect((await reactivarMonitoreo("a2")).error).toBe("La IP 192.168.31.66 ya la usa RICOH IM 430 RRHH, que sí se monitorea. Cámbiale la IP a una de las dos (Editar) y vuelve a intentarlo.");
+    expect(fake.db.inv_impresoras.find((i) => i.activo_id === "a2")!.activa).toBe(false);
+
+    fake.db.inv_impresoras[0].ip = "192.168.30.75";
+    fake.db.inv_activos.find((a) => a.id === "a2")!.estado = "vendido";
+    expect((await reactivarMonitoreo("a2")).error).toMatch(/vendida en el inventario/);
+    expect(fake.db.inv_impresoras.find((i) => i.activo_id === "a2")!.activa).toBe(false);
+  });
+
+  it("dates an unmonitored printer from its 'Dejar de monitorear' event", async () => {
+    expect((await cargarImpresoras())!.impresoras.find((i) => i.activoId === "a2")!.desactivadaAt).toBeNull();
+    fake.db.inv_eventos.push(
+      { activo_id: "a2", tipo: "editado", detalle: "Se dejó de monitorear la impresora", created_at: "2026-11-20T15:00:00Z" },
+      { activo_id: "a2", tipo: "editado", detalle: "Se dejó de monitorear la impresora", created_at: "2026-11-28T15:00:00Z" },
+      { activo_id: "a2", tipo: "editado", detalle: "Datos de impresora", created_at: "2026-11-30T15:00:00Z" },
+    );
+    const d = (await cargarImpresoras())!;
+    expect(d.impresoras.find((i) => i.activoId === "a2")!.desactivadaAt).toBe("2026-11-28T15:00:00Z");
+    expect(d.impresoras.find((i) => i.activoId === "a1")!.desactivadaAt).toBeUndefined();
   });
 
   it("assigns a supplier", async () => {
@@ -348,6 +386,26 @@ describe("quotes", () => {
     // An amount without currency defaults to pesos.
     expect((await cambiarEstadoCotizacion(id!, "cotizada", 25)).error).toBeUndefined();
     expect(fake.db.inv_cotizaciones[0]).toMatchObject({ monto: 25, moneda: "DOP" });
+  });
+});
+
+describe("printers for the Consumibles side", () => {
+  it("lists only monitored printers with their cartridges (no waste boxes); null without Ver", async () => {
+    fake.db.inv_impresora_suministros.push({ activo_id: "a2", indice: 1, nombre: "Toner MLT-D111S", tipo: "toner", color: "negro", porcentaje: 40, nivel: 40, capacidad: 100 });
+    const lista = (await impresorasParaStock())!;
+    expect(lista).toEqual([
+      {
+        activoId: "a1",
+        nombre: "RICOH IM 430 RRHH",
+        modelo: "RICOH IM 430",
+        modeloReportado: "RICOH IM 430",
+        ip: "192.168.30.75",
+        ubicacion: "Recursos Humanos",
+        suministros: [expect.objectContaining({ indice: 1, nombre: "Black Toner", color: "negro", porcentaje: 8 })],
+      },
+    ]);
+    flags = { can_view: false };
+    expect(await impresorasParaStock()).toBeNull();
   });
 });
 

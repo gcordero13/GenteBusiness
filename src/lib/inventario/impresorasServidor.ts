@@ -12,6 +12,7 @@ import {
   type TipoSuministro,
   type TonerStock,
 } from "./impresoras";
+import type { UsoImpresora } from "./stock";
 
 // Reading the monitored printers with the service role, shared by the
 // Impresoras tab's actions, the inventory alerts panel and the daily TI
@@ -306,18 +307,56 @@ export async function leerStockToner(admin: Admin): Promise<TonerStock[]> {
 }
 
 /** The printer supplies linked to each stock item ("which printers use it"), for the Consumibles tab. */
-export async function usosDeStock(admin: Admin, itemIds: string[]): Promise<{ itemId: string; activoId: string; impresora: string; suministro: string }[]> {
+export async function usosDeStock(admin: Admin, itemIds: string[]): Promise<UsoImpresora[]> {
   if (itemIds.length === 0) return [];
   try {
-    const suministros = await porIds<{ activo_id: string; indice: number; nombre: string; stock_item_id: string | null }>(admin, "inv_impresora_suministros", "*", "stock_item_id", itemIds);
+    const suministros = await porIds<SuministroRow>(admin, "inv_impresora_suministros", "*", "stock_item_id", itemIds);
     if (suministros.length === 0) return [];
-    const activos = await porIds<{ id: string; nombre: string }>(admin, "inv_activos", "id, nombre", "id", unicos(suministros.map((s) => s.activo_id)));
+    const ids = unicos(suministros.map((s) => s.activo_id));
+    const [activos, impresoras] = await Promise.all([
+      porIds<{ id: string; nombre: string }>(admin, "inv_activos", "id, nombre", "id", ids),
+      porIds<{ activo_id: string; activa: boolean }>(admin, "inv_impresoras", "activo_id, activa", "activo_id", ids),
+    ]);
     const nombre = new Map(activos.map((a) => [a.id, a.nombre]));
+    const activa = new Map(impresoras.map((i) => [i.activo_id, i.activa]));
     return suministros
       .filter((s) => s.stock_item_id)
-      .map((s) => ({ itemId: s.stock_item_id as string, activoId: s.activo_id, impresora: nombre.get(s.activo_id) ?? "Impresora", suministro: s.nombre }))
-      .sort((a, b) => a.impresora.localeCompare(b.impresora, "es"));
+      .map(
+        (s): UsoImpresora => ({
+          itemId: s.stock_item_id as string,
+          activoId: s.activo_id,
+          impresora: nombre.get(s.activo_id) ?? "Impresora",
+          suministro: s.nombre,
+          indice: s.indice,
+          color: s.color ?? null,
+          porcentaje: s.porcentaje ?? null,
+          activa: activa.get(s.activo_id) ?? false,
+        }),
+      )
+      .sort((a, b) => a.impresora.localeCompare(b.impresora, "es") || (a.indice ?? 0) - (b.indice ?? 0));
   } catch {
     return [];
   }
+}
+
+/** The detail of the inventory event "Dejar de monitorear" writes (its date is shown on inactive printers). */
+export const DETALLE_SIN_MONITOREO = "Se dejó de monitorear la impresora";
+
+/** When each printer stopped being monitored: the latest "Dejar de monitorear" event per asset. */
+export async function fechasSinMonitoreo(admin: Admin, activoIds: string[]): Promise<Map<string, string>> {
+  const fechas = new Map<string, string>();
+  if (activoIds.length === 0) return fechas;
+  try {
+    for (const parte of trozos(activoIds, 200)) {
+      const { data, error } = await admin.from("inv_eventos").select("activo_id, created_at").eq("detalle", DETALLE_SIN_MONITOREO).in("activo_id", parte);
+      if (error) break;
+      for (const e of (data ?? []) as { activo_id: string; created_at: string }[]) {
+        const previa = fechas.get(e.activo_id);
+        if (!previa || e.created_at > previa) fechas.set(e.activo_id, e.created_at);
+      }
+    }
+  } catch {
+    // Without the date the card just doesn't show it.
+  }
+  return fechas;
 }

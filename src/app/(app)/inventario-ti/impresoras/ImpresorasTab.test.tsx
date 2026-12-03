@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PermisosInventario } from "@/lib/inventario/tipos";
-import { datosPrueba } from "./datosPrueba";
+import { datosPrueba, impresorasPrueba, inactivasPrueba } from "./datosPrueba";
 
 const acciones = vi.hoisted(() => ({
   cargarImpresoras: vi.fn(),
@@ -9,6 +9,8 @@ const acciones = vi.hoisted(() => ({
   editarImpresora: vi.fn(),
   monitorearActivo: vi.fn(),
   quitarMonitoreo: vi.fn(),
+  reactivarMonitoreo: vi.fn(),
+  impresorasParaStock: vi.fn(),
   asignarProveedor: vi.fn(),
   crearProveedor: vi.fn(),
   editarProveedor: vi.fn(),
@@ -314,5 +316,83 @@ describe("ImpresorasTab · zones", () => {
     const grupos = screen.getAllByRole("region").filter((r) => r.querySelector("h3 svg"));
     expect(grupos.map((g) => g.getAttribute("aria-label"))).toEqual(["Almacén TI", "Oficina principal", "Recursos Humanos", "Tecnología", "Sin zona"]);
     expect(within(screen.getByRole("region", { name: "Sin zona" })).getAllByRole("article").map((a) => a.getAttribute("aria-label"))).toEqual(["KEXFORD RICOH IM 430"]);
+  });
+
+  describe("No monitoreadas", () => {
+    const conInactivas = () => datosPrueba({ impresoras: [...impresorasPrueba(), ...inactivasPrueba()] });
+
+    it("keeps them out of the KPIs and alerts, collapsed under the grid", async () => {
+      acciones.cargarImpresoras.mockResolvedValue(conInactivas());
+      pintar();
+      await screen.findByRole("article", { name: "RICOH IM C300" });
+      // The Brother's 12 % toner isn't a low-toner alert: it isn't monitored.
+      expect(screen.getByText("Tóner bajo · 3 sin cotizar")).toBeInTheDocument();
+      expect(screen.getByText("3 suministros bajos sin cotizar")).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: /Impresoras/ })).toHaveTextContent("Impresoras5");
+      expect(screen.getAllByRole("article")).toHaveLength(5);
+
+      const seccion = screen.getByRole("region", { name: "No monitoreadas" });
+      const toggle = within(seccion).getByRole("button", { name: /No monitoreadas \(2\)/ });
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
+      const hp = within(seccion).getByRole("article", { name: "HP LaserJet M404 Contabilidad" });
+      expect(within(hp).getByText("192.168.30.88")).toBeInTheDocument();
+      expect(within(hp).getByText("Contabilidad")).toBeInTheDocument();
+      expect(within(hp).getByText(/^Desde el 28 nov/)).toHaveAttribute("title", expect.stringMatching(/^Sin monitorear desde el 28 nov/));
+      const brother = within(seccion).getByRole("article", { name: "Brother HL-L2350 Recepción" });
+      expect(within(brother).getByText("Sin monitorear")).toBeInTheDocument();
+      expect(within(brother).getByText("Juan Rodríguez")).toBeInTheDocument();
+    });
+
+    it("monitors one again from its card and reloads", async () => {
+      acciones.cargarImpresoras.mockResolvedValue(conInactivas());
+      acciones.reactivarMonitoreo.mockResolvedValue({});
+      pintar();
+      fireEvent.click(await screen.findByRole("button", { name: /No monitoreadas/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Volver a monitorear HP LaserJet M404 Contabilidad" }));
+      await waitFor(() => expect(acciones.reactivarMonitoreo).toHaveBeenCalledWith("imp-9"));
+      await waitFor(() => expect(acciones.cargarImpresoras).toHaveBeenCalledTimes(2));
+    });
+
+    it("shows why it can't be monitored again", async () => {
+      acciones.cargarImpresoras.mockResolvedValue(conInactivas());
+      acciones.reactivarMonitoreo.mockResolvedValue({ error: "La IP 192.168.30.88 ya la usa RICOH IM C300, que sí se monitorea. Cámbiale la IP a una de las dos (Editar) y vuelve a intentarlo." });
+      pintar();
+      fireEvent.click(await screen.findByRole("button", { name: /No monitoreadas/ }));
+      const hp = screen.getByRole("article", { name: "HP LaserJet M404 Contabilidad" });
+      fireEvent.click(within(hp).getByRole("button", { name: /Volver a monitorear/ }));
+      expect(await within(hp).findByRole("alert")).toHaveTextContent("La IP 192.168.30.88 ya la usa RICOH IM C300");
+      expect(acciones.cargarImpresoras).toHaveBeenCalledTimes(1);
+    });
+
+    it("monitors one again from its panel, which shows it as not monitored", async () => {
+      acciones.cargarImpresoras.mockResolvedValue(conInactivas());
+      acciones.reactivarMonitoreo.mockResolvedValue({});
+      pintar();
+      fireEvent.click(await screen.findByRole("button", { name: /No monitoreadas/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Brother HL-L2350 Recepción" }));
+      const panel = await screen.findByRole("dialog");
+      expect(within(panel).getByText("No monitoreada")).toBeInTheDocument();
+      expect(within(panel).queryByRole("button", { name: "Dejar de monitorear" })).toBeNull();
+      // Its stale 12 % isn't offered to quote.
+      expect(within(panel).queryByRole("button", { name: /Enviar a cotizar/ })).toBeNull();
+      fireEvent.click(within(panel).getByRole("button", { name: "Volver a monitorear" }));
+      await waitFor(() => expect(acciones.reactivarMonitoreo).toHaveBeenCalledWith("imp-10"));
+    });
+
+    it("has no 'Volver a monitorear' without Editar", async () => {
+      acciones.cargarImpresoras.mockResolvedValue({ ...conInactivas(), permisos: { ver: true, editar: false } });
+      pintar(SOLO_VER);
+      fireEvent.click(await screen.findByRole("button", { name: /No monitoreadas/ }));
+      expect(screen.getByRole("article", { name: "HP LaserJet M404 Contabilidad" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Volver a monitorear/ })).toBeNull();
+    });
+
+    it("doesn't show the section when every printer is monitored", async () => {
+      pintar();
+      await screen.findByRole("article", { name: "RICOH IM C300" });
+      expect(screen.queryByRole("region", { name: "No monitoreadas" })).toBeNull();
+    });
   });
 });

@@ -21,8 +21,8 @@ import {
   type MonedaCotizacion,
   type TipoSuministro,
 } from "@/lib/inventario/impresoras";
-import { leerCotizacionesAbiertas, type Admin } from "@/lib/inventario/impresorasServidor";
-import { detalleCambioToner, suministroConStock } from "@/lib/inventario/impresorasStock";
+import { DETALLE_SIN_MONITOREO, leerCotizacionesAbiertas, leerImpresoras, type Admin } from "@/lib/inventario/impresorasServidor";
+import { detalleCambioToner, suministroConStock, type ImpresoraParaStock } from "@/lib/inventario/impresorasStock";
 import type { Moneda } from "@/lib/inventario/costos";
 import { sendCotizacionEmail } from "@/lib/sendInventarioEmail";
 import { PROVEEDOR_SELECT, SIN_PERMISO, cargarDatos, categoriaImpresoras, sesionImpresoras, solicitanteDe, type ProveedorRow } from "./servidor";
@@ -224,9 +224,68 @@ export async function quitarMonitoreo(activoId: string): Promise<Resultado> {
   const admin = createAdminClient();
   const { data } = await admin.from("inv_impresoras").update({ activa: false }).eq("activo_id", activoId).select("activo_id");
   if (!data || (data as unknown[]).length === 0) return { error: "Esa impresora ya no existe. Recarga la página." };
-  await registrarEvento(admin, user.id, activoId, "editado", "Se dejó de monitorear la impresora");
+  await registrarEvento(admin, user.id, activoId, "editado", DETALLE_SIN_MONITOREO);
   revalidatePath(RUTA);
   return {};
+}
+
+/**
+ * "Volver a monitorear" a printer taken out of monitoring, as it was (same
+ * IP, community, zone and supplier). actualizado_at = now so the agent reads
+ * it at once (leer_ya). Refused while another monitored printer has its IP.
+ */
+export async function reactivarMonitoreo(activoId: string): Promise<Resultado> {
+  const { user, permisos } = await sesionImpresoras();
+  if (!user || !permisos.editar) return { error: SIN_PERMISO };
+  const admin = createAdminClient();
+  const { data } = await admin.from("inv_impresoras").select("activo_id, ip, activa").eq("activo_id", activoId).maybeSingle();
+  const fila = data as { activo_id: string; ip: string; activa: boolean } | null;
+  if (!fila) return { error: "Esa impresora ya no existe. Recarga la página." };
+  if (fila.activa) return { error: "Esa impresora ya se está monitoreando." };
+
+  const { data: activo } = await admin.from("inv_activos").select("id, estado").eq("id", activoId).maybeSingle();
+  const estado = (activo as { estado: string } | null)?.estado;
+  if (!activo) return { error: "Ese activo ya no existe en el inventario. Recarga la página." };
+  if (estado === "vendido" || estado === "archivado") return { error: `Esa impresora está ${estado === "vendido" ? "vendida" : "archivada"} en el inventario: no se puede volver a monitorear.` };
+
+  const { data: conIp } = await admin.from("inv_impresoras").select("activo_id").eq("ip", fila.ip).eq("activa", true);
+  const otra = ((conIp ?? []) as { activo_id: string }[]).find((o) => o.activo_id !== activoId);
+  if (otra) {
+    const { data: a } = await admin.from("inv_activos").select("nombre").eq("id", otra.activo_id).maybeSingle();
+    const nombre = (a as { nombre: string } | null)?.nombre ?? "otra impresora";
+    return { error: `La IP ${fila.ip} ya la usa ${nombre}, que sí se monitorea. Cámbiale la IP a una de las dos (Editar) y vuelve a intentarlo.` };
+  }
+
+  const { data: hecha, error } = await admin
+    .from("inv_impresoras")
+    .update({ activa: true, actualizado_at: new Date().toISOString() })
+    .eq("activo_id", activoId)
+    .select("activo_id");
+  if (error) return { error: errorIp(error.message) };
+  if (!hecha || (hecha as unknown[]).length === 0) return { error: "Esa impresora ya no existe. Recarga la página." };
+  await registrarEvento(admin, user.id, activoId, "editado", `Se volvió a monitorear la impresora en ${fila.ip}`);
+  revalidatePath(RUTA);
+  return {};
+}
+
+/**
+ * The monitored printers with their cartridges (toner, ink, drum), for
+ * "Asignar a impresora" in Consumibles; null without "Ver". The link itself
+ * is vincularStock.
+ */
+export async function impresorasParaStock(): Promise<ImpresoraParaStock[] | null> {
+  const { user, permisos } = await sesionImpresoras();
+  if (!user || !permisos.ver) return null;
+  const impresoras = await leerImpresoras(createAdminClient(), { soloActivas: true });
+  return impresoras.map((i) => ({
+    activoId: i.activoId,
+    nombre: i.nombre,
+    modelo: i.modelo,
+    modeloReportado: i.modeloReportado,
+    ip: i.ip,
+    ubicacion: i.ubicacion,
+    suministros: i.suministros.filter(suministroConStock),
+  }));
 }
 
 /** Sets only the supplier of a printer (from the quote dialog, for supplies without one). */

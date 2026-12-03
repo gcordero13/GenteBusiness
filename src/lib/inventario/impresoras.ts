@@ -97,6 +97,8 @@ export interface Impresora {
   contadorPaginas: number | null;
   error: string | null;
   createdAt: string;
+  /** Inactive printers: when "Dejar de monitorear" was used (its inventory event), when known. */
+  desactivadaAt?: string | null;
   suministros: Suministro[];
 }
 

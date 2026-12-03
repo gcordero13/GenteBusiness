@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { AlertTriangle, ExternalLink, Pencil, Printer, Send } from "lucide-react";
+import { AlertTriangle, ExternalLink, EyeOff, Pencil, Printer, RotateCcw, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { mostrarGuardado } from "@/components/Guardado";
 import { cn } from "@/lib/utils";
@@ -20,7 +20,8 @@ import {
 import { suministroConStock } from "@/lib/inventario/impresorasStock";
 import { Panel, fecha } from "../piezas";
 import { quitarMonitoreo } from "./actions";
-import { BarraSuministro, InsigniaCotizacion, PildoraConexion, TEAL_TEXTO } from "./piezas";
+import { BOTON_PRIMARIO, BarraSuministro, InsigniaCotizacion, PildoraConexion, TEAL_TEXTO } from "./piezas";
+import { textoSinMonitoreo, useReactivar } from "./NoMonitoreadas";
 import { HistorialCambios, SuministroAlmacen } from "./TonerAlmacen";
 
 // A printer's side panel: every field, the supplies in detail with their
@@ -55,7 +56,10 @@ export function ImpresoraPanel({
 }) {
   const [error, setError] = useState<string | null>(null);
   const [pendiente, iniciar] = useTransition();
-  const bajos = i.suministros.filter((s) => estadoSuministro(s.porcentaje, i.umbral) === "bajo" && !abiertas.has(claveSuministro(i.activoId, s.indice)));
+  // An unmonitored printer's last levels are stale: nothing to quote from here.
+  const bajos = i.activa ? i.suministros.filter((s) => estadoSuministro(s.porcentaje, i.umbral) === "bajo" && !abiertas.has(claveSuministro(i.activoId, s.indice))) : [];
+  const reactivacion = useReactivar(i.activoId, onCambio);
+  const ocupado = pendiente || reactivacion.pendiente;
   const susCotizaciones = cotizaciones.filter((c) => c.items.some((it) => it.activo_id === i.activoId)).slice(0, 5);
   const ms = ahora ?? 0;
 
@@ -95,12 +99,28 @@ export function ImpresoraPanel({
         <div className="min-w-0 flex-1 space-y-1">
           <h2 className="truncate text-lg leading-tight font-semibold">{i.nombre}</h2>
           <p className="truncate text-xs text-muted-foreground">{[i.modelo ?? i.modeloReportado, i.fabricante, i.etiqueta].filter(Boolean).join(" · ")}</p>
-          {i.activa && <PildoraConexion impresora={i} ahora={ahora} />}
+          {i.activa ? (
+            <PildoraConexion impresora={i} ahora={ahora} />
+          ) : (
+            <span className="inline-flex h-6 items-center rounded-full bg-zinc-100 px-2.5 text-xs font-semibold text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">No monitoreada</span>
+          )}
         </div>
       </div>
 
       <div className="flex-1 space-y-5 px-5 py-4">
-        {i.error && (
+        {!i.activa && (
+          <div className="flex gap-2.5 rounded-lg border border-dashed bg-muted/40 px-3 py-2.5 text-sm">
+            <EyeOff className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="min-w-0 flex-1">
+              <span className="block font-medium">{textoSinMonitoreo(i)}</span>
+              <span className="block text-xs text-muted-foreground">
+                El agente no la lee y no cuenta en las alertas. Los niveles son los de la última lectura.
+                {puedeEditar && " Al volver a monitorearla el agente la lee enseguida."}
+              </span>
+            </span>
+          </div>
+        )}
+        {i.error && i.activa && (
           <p className="flex gap-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800 dark:bg-red-950/40 dark:text-red-300">
             <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
             {i.error}
@@ -179,9 +199,9 @@ export function ImpresoraPanel({
           </section>
         )}
 
-        {error && (
+        {(error ?? reactivacion.error) && (
           <p role="alert" className="text-sm text-red-600">
-            {error}
+            {error ?? reactivacion.error}
           </p>
         )}
       </div>
@@ -193,12 +213,17 @@ export function ImpresoraPanel({
         </a>
         {puedeEditar && (
           <span className="ml-auto flex gap-2">
-            {i.activa && (
-              <Button size="sm" variant="ghost" className="text-red-600 hover:text-red-700" onClick={quitar} disabled={pendiente}>
+            {i.activa ? (
+              <Button size="sm" variant="ghost" className="text-red-600 hover:text-red-700" onClick={quitar} disabled={ocupado}>
                 Dejar de monitorear
               </Button>
+            ) : (
+              <Button size="sm" className={cn("gap-1.5", BOTON_PRIMARIO)} onClick={reactivacion.reactivar} disabled={ocupado}>
+                <RotateCcw className="size-3.5" aria-hidden />
+                {reactivacion.pendiente ? "Activando…" : "Volver a monitorear"}
+              </Button>
             )}
-            <Button size="sm" variant="outline" className="gap-1.5" onClick={onEditar} disabled={pendiente}>
+            <Button size="sm" variant="outline" className="gap-1.5" onClick={onEditar} disabled={ocupado}>
               <Pencil className="size-3.5" aria-hidden />
               Editar
             </Button>

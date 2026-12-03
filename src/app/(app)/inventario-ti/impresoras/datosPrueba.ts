@@ -127,6 +127,44 @@ export function impresorasPrueba(): Impresora[] {
   ];
 }
 
+/** Printers taken out of monitoring ("No monitoreadas"). */
+export function inactivasPrueba(): Impresora[] {
+  return [
+    impresoraPrueba({
+      activoId: "imp-9",
+      etiqueta: "GSB-01109",
+      nombre: "HP LaserJet M404 Contabilidad",
+      modelo: "HP LaserJet Pro M404dn",
+      fabricante: "HP",
+      ip: "192.168.30.88",
+      ubicacionId: "z-cont",
+      ubicacion: "Contabilidad",
+      activa: false,
+      desactivadaAt: "2026-11-28T14:30:00Z",
+      ultimaLecturaAt: hace(60 * 24 * 6),
+      ultimaRespuestaAt: hace(60 * 24 * 6),
+      alertas: [],
+      suministros: [s(1, "Black Cartridge HP CF258A", "negro", 47)],
+    }),
+    impresoraPrueba({
+      activoId: "imp-10",
+      etiqueta: "GSB-01110",
+      nombre: "Brother HL-L2350 Recepción",
+      modelo: "Brother HL-L2350DW",
+      fabricante: "Brother",
+      ip: "192.168.31.20",
+      ubicacionId: null,
+      ubicacion: null,
+      contactoId: "c-juan",
+      persona: "Juan Rodríguez",
+      activa: false,
+      desactivadaAt: null,
+      alertas: [],
+      suministros: [s(1, "Toner TN-760", "negro", 12)],
+    }),
+  ];
+}
+
 /** Warehouse consumables (Consumibles tab). */
 export function stockPrueba(): TonerStock[] {
   return [
