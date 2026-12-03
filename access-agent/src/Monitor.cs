@@ -13,6 +13,9 @@ public sealed class EstadoMonitor
     public List<(string Nombre, string Ip, bool? Responde)> Controladoras { get; } = [];
     public LinkedList<string> Recientes { get; } = new();
     public string? UltimoError { get; set; }
+    /// <summary>Written by the printer task, read by the window (whole-object swaps only).</summary>
+    public ResumenImpresoras? Impresoras { get; set; }
+    public string? ErrorImpresoras { get; set; }
 
     public void Registrar(string linea, DateTime ahora)
     {
@@ -37,6 +40,7 @@ public static class Monitor
             $"Última conexión con el portal: {Hora(e.UltimaConexion)}",
             $"Último snapshot enviado: {Hora(e.UltimoSnapshot)}{(e.ResumenSnapshot is null ? "" : "  (" + e.ResumenSnapshot + ")")}",
         };
+        l.Add(LineaImpresoras(e.Impresoras, e.ErrorImpresoras));
         if (e.UltimoError is not null) l.Add($"Último error: {e.UltimoError}");
         l.Add("");
         l.Add("Controladoras gestionadas:");
@@ -48,6 +52,14 @@ public static class Monitor
         if (e.Recientes.Count == 0) l.Add("  (todavía no se ha recibido ningún cambio)");
         foreach (var r in e.Recientes) l.Add("  " + r);
         return string.Join(Environment.NewLine, l);
+    }
+
+    public static string LineaImpresoras(ResumenImpresoras? r, string? error)
+    {
+        var linea = r is null
+            ? "Impresoras: todavía no se han leído"
+            : $"Impresoras: {r.Leidas} leídas, {r.SinRespuesta} sin respuesta, última lectura {r.Hora.ToString("HH:mm", CultureInfo.InvariantCulture)}";
+        return error is null ? linea : $"{linea}  (error: {error})";
     }
 
     private static string Hora(DateTime? t) => t?.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) ?? "nunca";

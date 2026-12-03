@@ -11,6 +11,8 @@ public sealed class PortalClient : IDisposable
     public const string RutaCambios = "/api/control-acceso/agente/cambios";
     public const string RutaResultado = "/api/control-acceso/agente/resultado";
     public const string RutaSnapshot = "/api/control-acceso/agente/snapshot";
+    public const string RutaImpresoras = "/api/inventario-ti/agente/impresoras";
+    public const string RutaLecturasImpresoras = "/api/inventario-ti/agente/impresoras/lecturas";
 
     public static readonly JsonSerializerOptions Json = new()
     {
@@ -52,6 +54,20 @@ public sealed class PortalClient : IDisposable
         using var resp = await _http.PostAsJsonAsync(RutaSnapshot.TrimStart('/'), snapshot, Json, ct);
         await Asegurar(resp, ct);
         return await resp.Content.ReadFromJsonAsync<RespuestaSnapshot>(Json, ct);
+    }
+
+    public async Task<RespuestaImpresoras> ObtenerImpresorasAsync(CancellationToken ct = default)
+    {
+        using var resp = await _http.GetAsync(RutaImpresoras.TrimStart('/'), ct);
+        await Asegurar(resp, ct);
+        return await resp.Content.ReadFromJsonAsync<RespuestaImpresoras>(Json, ct) ?? new RespuestaImpresoras();
+    }
+
+    public async Task<RespuestaLecturas?> EnviarLecturasAsync(EnvioLecturas lecturas, CancellationToken ct = default)
+    {
+        using var resp = await _http.PostAsJsonAsync(RutaLecturasImpresoras.TrimStart('/'), lecturas, Json, ct);
+        await Asegurar(resp, ct);
+        return await resp.Content.ReadFromJsonAsync<RespuestaLecturas>(Json, ct);
     }
 
     private static async Task Asegurar(HttpResponseMessage resp, CancellationToken ct)

@@ -2,7 +2,7 @@
 // action and the screen. No server or React imports so both sides can use it.
 import type { Pestana } from "../InventarioWorkspace";
 
-export type TipoAlerta = "retirar" | "acuse" | "licencia" | "renovacion" | "cobro" | "tarea" | "stock";
+export type TipoAlerta = "retirar" | "acuse" | "licencia" | "renovacion" | "cobro" | "tarea" | "stock" | "toner" | "impresora";
 
 /** Where clicking the alert takes TI: a tab of this page or another page. */
 export type DestinoAlerta = { tipo: "tab"; tab: Pestana } | { tipo: "url"; href: string };
@@ -16,6 +16,11 @@ export interface Alerta {
   destino: DestinoAlerta;
   /** Red dot: something is out of control (equipment or money leaking), not just a to-do. */
   urgente: boolean;
+  /**
+   * Low toner not in an open quote yet: the supply's key (activo:indice), so
+   * it can be checked in the panel and sent to quote.
+   */
+  cotizar?: string;
 }
 
 const plural = (n: number, uno: string, varios: string) => (n === 1 ? `1 ${uno}` : `${n} ${varios}`);

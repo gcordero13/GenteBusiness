@@ -86,6 +86,46 @@ describe("PanelAlertas", () => {
     expect(screen.getByRole("dialog", { name: "Alertas (0)" })).toBeInTheDocument();
   });
 
+  it("lets TI check low toner and send it to quote", async () => {
+    vi.mocked(cargarAlertas).mockResolvedValue([
+      {
+        id: "toner:imp-2:1",
+        tipo: "toner",
+        titulo: "Tóner bajo · RICOH IM 430 RRHH",
+        detalle: "Black · 8 % · alerta al 15 %",
+        destino: { tipo: "tab", tab: "impresoras" },
+        urgente: false,
+        cotizar: "imp-2:1",
+      },
+      {
+        id: "toner:imp-1:2",
+        tipo: "toner",
+        titulo: "Tóner bajo · RICOH IM C300",
+        detalle: "Cyan · 9 % · alerta al 15 % · En cotización",
+        destino: { tipo: "tab", tab: "impresoras" },
+        urgente: false,
+      },
+      { id: "impresora:imp-5", tipo: "impresora", titulo: "Sin respuesta · Samsung M2020", detalle: "Nunca ha respondido", destino: { tipo: "tab", tab: "impresoras" }, urgente: false },
+    ]);
+    const onCotizar = vi.fn();
+    const onCambiarTab = vi.fn();
+    render(<PanelAlertas permisos={ti} onCambiarTab={onCambiarTab} onCotizar={onCotizar} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Alertas, 3 pendientes" }));
+    const panel = await screen.findByRole("dialog", { name: "Alertas (3)" });
+    // Only the one not in an open quote can be checked.
+    expect(within(panel).getAllByRole("checkbox")).toHaveLength(1);
+    const enviar = within(panel).getByRole("button", { name: /Enviar a cotizar/ });
+    expect(enviar).toBeDisabled();
+    fireEvent.click(within(panel).getByRole("checkbox", { name: "Elegir Tóner bajo · RICOH IM 430 RRHH para cotizar" }));
+    fireEvent.click(enviar);
+    expect(onCotizar).toHaveBeenCalledWith(["imp-2:1"]);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    // Clicking an alert still goes to the Impresoras tab.
+    fireEvent.click(screen.getByRole("button", { name: "Alertas, 3 pendientes" }));
+    fireEvent.click(await screen.findByText("Sin respuesta · Samsung M2020"));
+    expect(onCambiarTab).toHaveBeenCalledWith("impresoras");
+  });
+
   it("isn't shown to read-only users", () => {
     render(<PanelAlertas permisos={{ ...ti, editar: false }} onCambiarTab={vi.fn()} />);
     expect(screen.queryByRole("button", { name: /Alertas/ })).not.toBeInTheDocument();

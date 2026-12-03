@@ -17,6 +17,14 @@ public static class Program
         try
         {
             if (args.Contains("--install-startup")) return InstalarInicio();
+            var probarImpresora = Array.IndexOf(args, "--probar-impresora");
+            if (probarImpresora >= 0)
+            {
+                if (probarImpresora + 1 >= args.Length || !System.Net.IPAddress.TryParse(args[probarImpresora + 1], out _))
+                    throw new ConfigException("Uso: AgenteControlAcceso.exe --probar-impresora <ip> [comunidad]");
+                var comunidad = probarImpresora + 2 < args.Length ? args[probarImpresora + 2] : "public";
+                return await ProbarImpresora(args[probarImpresora + 1], comunidad);
+            }
             var probar = Array.IndexOf(args, "--probar");
             if (probar >= 0)
             {
@@ -67,6 +75,10 @@ public static class Program
         var resultadosSinEnviar = new Dictionary<string, ResultadoAgente>();
         var avisadosPendientes = new HashSet<string>();
         var proximoSnapshot = DateTime.Now;
+
+        // Printers (SNMP, read-only) on their own task: independent of ESCRITURA_HABILITADA
+        // and never in the way of the Control de acceso loop below.
+        _ = Task.Run(() => BucleImpresoras.EjecutarAsync(portal, estado));
 
         while (true)
         {
@@ -238,6 +250,31 @@ public static class Program
     }
 
     private static string Sangrar(string texto) => "    " + texto.Replace("\n", "\n    ");
+
+    /// <summary>Strictly read-only: SNMP GET/GETNEXT to one printer; prints the raw values and the parsed reading.</summary>
+    private static async Task<int> ProbarImpresora(string ip, string comunidad)
+    {
+        Console.WriteLine(Monitor.Titulo);
+        Console.WriteLine($"Prueba de solo lectura de impresora (SNMP v2c GET/GETNEXT) - {ip}, comunidad \"{comunidad}\"");
+        Console.WriteLine();
+        using var cliente = new SnmpCliente(ip, comunidad);
+        var registro = new RegistroSnmp(cliente);
+        var reloj = System.Diagnostics.Stopwatch.StartNew();
+        var lectura = await LectorImpresora.LeerAsync(registro, "prueba", ip);
+        Console.WriteLine($"Valores SNMP recibidos ({registro.Vistos.Count}, {reloj.Elapsed.TotalSeconds:0.0} s):");
+        Console.WriteLine(registro.Vistos.Count == 0 ? "  (ninguno)" : Sangrar(VolcadoSnmp.Formatear(registro.Vistos)));
+        Console.WriteLine();
+        Console.WriteLine("Lectura que se enviaría al portal:");
+        var opciones = new System.Text.Json.JsonSerializerOptions(PortalClient.Json)
+        {
+            WriteIndented = true,
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        };
+        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(lectura, opciones));
+        Console.WriteLine();
+        Console.WriteLine("Fin de la prueba. No se escribió nada en la impresora.");
+        return lectura.Ok ? 0 : 2;
+    }
 
     // ------------------------------------------------------------- snapshot
 

@@ -9,6 +9,8 @@ import { TIPOS_INCIDENTE } from "@/lib/inventario/incidentes";
 import { DIAS_AVISO_RENOVACION, TIPOS_SERVICIO, type TipoServicio } from "@/lib/inventario/servicios";
 import { formatoRD } from "@/lib/inventario/valor";
 import type { TipoIncidente } from "@/lib/inventario/tipos";
+import { clavesEnCotizacion, detalleSinRespuesta, detalleTonerBajo, impresoraSinRespuesta, suministrosBajos } from "@/lib/inventario/impresoras";
+import { leerCotizacionesAbiertas, leerImpresoras } from "@/lib/inventario/impresorasServidor";
 import { detalleAcuse, detalleRetiro, diasEntre, textoVence, type Alerta } from "./modelo";
 
 // Alerts panel of the IT inventory (user, 2026-12-01): everything TI has to
@@ -62,6 +64,7 @@ export async function cargarAlertas(): Promise<Alerta[]> {
     p.autorizar ? fuente(() => cobros(admin)) : [],
     p.editar ? fuente(() => tareasSinAsignar(admin)) : [],
     p.editar ? fuente(() => stockBajo(admin)) : [],
+    p.editar ? fuente(() => impresoras(admin)) : [],
   ]);
   return listas.flat();
 }
@@ -273,4 +276,37 @@ async function stockBajo(admin: Admin): Promise<Alerta[]> {
       },
     ];
   });
+}
+
+// Impresoras (2026-12-02): supplies at or under the printer's threshold (the
+// ones already in an open quote say "En cotización" and can't be picked
+// again) and printers without a successful reading for more than 24 h.
+async function impresoras(admin: Admin): Promise<Alerta[]> {
+  const [lista, abiertas] = await Promise.all([leerImpresoras(admin, { soloActivas: true }), leerCotizacionesAbiertas(admin)]);
+  if (lista.length === 0) return [];
+  const ahora = Date.now();
+  const toner = suministrosBajos(lista, clavesEnCotizacion(abiertas)).map(
+    (b): Alerta => ({
+      id: `toner:${b.clave}`,
+      tipo: "toner",
+      titulo: `Tóner bajo · ${b.impresora}`,
+      detalle: detalleTonerBajo(b),
+      destino: { tipo: "tab", tab: "impresoras" },
+      urgente: !b.enCotizacion && b.porcentaje <= 5,
+      ...(b.enCotizacion ? {} : { cotizar: b.clave }),
+    }),
+  );
+  const sinRespuesta = lista
+    .filter((i) => impresoraSinRespuesta(i.ultimaRespuestaAt, ahora, i.createdAt))
+    .map(
+      (i): Alerta => ({
+        id: `impresora:${i.activoId}`,
+        tipo: "impresora",
+        titulo: `Sin respuesta · ${i.nombre}`,
+        detalle: detalleSinRespuesta(i, ahora),
+        destino: { tipo: "tab", tab: "impresoras" },
+        urgente: false,
+      }),
+    );
+  return [...toner, ...sinRespuesta];
 }

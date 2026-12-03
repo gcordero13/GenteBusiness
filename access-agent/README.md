@@ -7,7 +7,10 @@ el control de acceso de las oficinas:
   cambio de puertas, retiro de accesos), los guarda en la base de datos de
   N3000 (`iCCard3000.mdb`) y los sube a las controladoras de las puertas;
 - cada 5 minutos envía al portal una foto (solo lectura) de las tarjetas,
-  puertas y permisos de las 5 controladoras de oficinas.
+  puertas y permisos de las 5 controladoras de oficinas;
+- lee el nivel de tóner/tinta, el contador de páginas y el estado de las
+  impresoras registradas en Inventario de TI › Impresoras (SNMP, solo lectura)
+  y lo envía al portal (ver "Impresoras" más abajo).
 
 Es un solo archivo `AgenteControlAcceso.exe` (32 bits, incluye .NET): no hay que
 instalar nada más en el servidor.
@@ -30,6 +33,9 @@ instalar nada más en el servidor.
   controladora antes y después.
 - Con `ESCRITURA_HABILITADA=false` (valor inicial) no aplica ningún cambio: solo
   lee y envía la foto al portal.
+- A las impresoras **nunca les escribe nada**: solo hace consultas SNMP de
+  lectura (GET y GETNEXT). El programa no tiene ninguna función para cambiar
+  la configuración de una impresora (una prueba automática lo verifica).
 
 ## Instalación (una sola vez, en SVRVM)
 
@@ -80,6 +86,42 @@ instalar nada más en el servidor.
 
 Solo puede haber un agente abierto a la vez en el servidor.
 
+## Impresoras (nivel de tóner y tinta)
+
+No hace falta configurar nada en el `.env`: el agente usa la misma
+`PORTAL_URL` y el mismo `ACCESS_AGENT_SECRET`. Las impresoras se dan de alta en
+el portal (Inventario de TI › Impresoras) con su IP y su comunidad SNMP
+(normalmente `public`).
+
+- Cada 5 minutos el agente pide al portal la lista de impresoras activas. Lee
+  enseguida las nuevas o las que se editaron, y las demás cada
+  `intervalo_min` minutos (lo define el portal, normalmente 30).
+- Por cada impresora consulta por SNMP v2c (UDP 161, 2 segundos de espera y 2
+  reintentos) el modelo, el número de serie, el contador de páginas, el estado
+  (lista, imprimiendo, advertencia, error…), las alertas (poco papel, atasco,
+  puerta abierta, sin tóner…) y cada consumible con su porcentaje (tóner,
+  tinta, tambor, depósito de residuos). Si no responde, el portal la muestra
+  "Sin respuesta" con el mensaje "La impresora no respondió (IP)".
+- Envía todas las lecturas al portal en un solo paquete.
+- Funciona igual con `ESCRITURA_HABILITADA=false` o `true` (solo lee) y corre
+  aparte del control de acceso: una impresora apagada no retrasa los cambios
+  de puertas.
+- La ventana muestra una línea como
+  `Impresoras: 5 leídas, 1 sin respuesta, última lectura 09:30`.
+
+El servidor debe poder llegar a la IP de cada impresora por UDP 161 (si están
+en otra subred, el firewall o el router deben permitirlo) y la impresora debe
+tener SNMP activado con esa comunidad.
+
+**Prueba de una impresora (solo lectura):**
+```
+.\AgenteControlAcceso.exe --probar-impresora 192.168.30.136
+.\AgenteControlAcceso.exe --probar-impresora 192.168.30.136 otracomunidad
+```
+Muestra todos los valores SNMP recibidos (una línea por valor) y la lectura
+tal como se enviaría al portal, en JSON. No envía nada al portal ni escribe
+nada en la impresora. No necesita el `.env`.
+
 ## Problemas frecuentes
 
 - **La ventana muestra un error y "Presiona Enter para cerrar"**: casi siempre
@@ -93,6 +135,16 @@ Solo puede haber un agente abierto a la vez en el servidor.
   mismo tiempo; el agente lo reintenta solo en el siguiente ciclo.
 - **"La tarjeta ya existe en N3000 (nombre)"**: esa tarjeta ya está asignada a
   otra persona en N3000.
+- **Una impresora sale siempre "La impresora no respondió"**: pruebe
+  `--probar-impresora <ip>` desde el servidor. Si tampoco responde, revise que
+  la impresora esté encendida, que tenga SNMP activado con esa comunidad y que
+  la red permita UDP 161 desde el servidor hasta ella.
+- **Un consumible dice "Nivel desconocido"**: la impresora no informa un
+  porcentaje para ese consumible (muchas solo dicen "queda algo"); es normal en
+  algunos depósitos de residuos.
+- **"Impresoras: … (error: El portal respondió 404 …)"**: el portal todavía no
+  tiene la sección de impresoras publicada; el control de acceso sigue
+  funcionando igual.
 
 ## Desarrollo
 
@@ -108,3 +160,8 @@ dotnet publish AccessAgent.csproj -c Release -o publish
 La publicación deja un único `publish\AgenteControlAcceso.exe`. El `.env` local
 de desarrollo apunta a una **copia** de la base; la prueba contra esa copia es
 de solo lectura y se omite si la copia no existe.
+
+Las pruebas de impresoras usan respuestas SNMP guardadas en el mismo formato
+que imprime `--probar-impresora` (`oid = TIPO: valor`): para agregar una
+impresora nueva a las pruebas basta con pegar esa salida (sin números de
+serie) en `tests/ImpresorasTests.cs`.

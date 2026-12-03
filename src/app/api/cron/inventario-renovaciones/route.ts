@@ -3,12 +3,16 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getSiteUrl } from "@/lib/siteUrl";
 import { diasParaRenovar, textoCosto, type Frecuencia, type Moneda } from "@/lib/inventario/costos";
 import { DIAS_AVISO_RENOVACION, TIPOS_SERVICIO, type TipoServicio } from "@/lib/inventario/servicios";
+import { clavesEnCotizacion, detalleSinRespuesta, impresoraSinRespuesta, suministrosBajos, zonaImpresora } from "@/lib/inventario/impresoras";
+import { leerCotizacionesAbiertas, leerImpresoras, type Admin } from "@/lib/inventario/impresorasServidor";
 import { sendRenovacionesEmail } from "@/lib/sendInventarioEmail";
 
 // Daily 8:10 a. m. reminder (vercel.json cron, 12:10 UTC) to whoever edits
 // the IT inventory: licenses and services renewing within 15 days, or whose
 // date already passed and nobody set the next one. Nothing is sent when
-// there's nothing to renew. Vercel calls it with `Authorization: Bearer
+// there's nothing to renew. Since Impresoras (2026-12-02) it also lists low
+// toner / ink not yet in an open quote and printers without a successful
+// reading for more than 24 h. Vercel calls it with `Authorization: Bearer
 // $CRON_SECRET`; anything else is refused so nobody can trigger emails.
 
 const FECHA = new Intl.DateTimeFormat("es-DO", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
@@ -87,8 +91,9 @@ export async function GET(request: Request) {
       renovacion: s.renovacion,
     });
   }
-  if (items.length === 0) return NextResponse.json({ enviados: 0 });
   items.sort((a, b) => a.renovacion.localeCompare(b.renovacion));
+  const impresoras = await avisosImpresoras(admin);
+  if (items.length === 0 && impresoras.length === 0) return NextResponse.json({ enviados: 0 });
 
   // Recipients: active users whose profile may edit the inventory (TI).
   const { data: modulo } = await admin.from("modules").select("id").eq("key", "inventario_ti").single();
@@ -101,10 +106,40 @@ export async function GET(request: Request) {
     : { data: [] };
   const para = ((usuarios ?? []) as { email: string }[]).map((u) => u.email);
 
+  const sitio = await getSiteUrl();
   await sendRenovacionesEmail({
     to: para,
     items,
-    url: `${await getSiteUrl()}/inventario-ti?tab=servicios`,
+    url: `${sitio}/inventario-ti?tab=servicios`,
+    impresoras,
+    urlImpresoras: `${sitio}/inventario-ti?tab=impresoras`,
   });
-  return NextResponse.json({ enviados: para.length, renovaciones: items.length });
+  return NextResponse.json({ enviados: para.length, renovaciones: items.length, impresoras: impresoras.length });
+}
+
+/** Low supplies not being quoted yet and printers without an answer; a read error (migration not run yet) leaves them out. */
+async function avisosImpresoras(admin: Admin): Promise<{ nombre: string; detalle: string; cuando: string; vencida: boolean }[]> {
+  try {
+    const [impresoras, abiertas] = await Promise.all([leerImpresoras(admin, { soloActivas: true }), leerCotizacionesAbiertas(admin)]);
+    const ahora = Date.now();
+    const bajos = suministrosBajos(impresoras, clavesEnCotizacion(abiertas)).filter((b) => !b.enCotizacion);
+    return [
+      ...bajos.map((b) => ({
+        nombre: b.impresora,
+        cuando: `${b.suministro} al ${b.porcentaje} %`,
+        detalle: [b.modelo, b.zona, `alerta al ${b.umbral} %`].filter(Boolean).join(" · "),
+        vencida: b.porcentaje <= 5,
+      })),
+      ...impresoras
+        .filter((i) => impresoraSinRespuesta(i.ultimaRespuestaAt, ahora, i.createdAt))
+        .map((i) => ({
+          nombre: i.nombre,
+          cuando: "sin respuesta",
+          detalle: [zonaImpresora(i), detalleSinRespuesta(i, ahora)].filter(Boolean).join(" · "),
+          vencida: true,
+        })),
+    ];
+  } catch {
+    return [];
+  }
 }

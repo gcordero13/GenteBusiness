@@ -231,46 +231,104 @@ export async function sendVentaEmail(input: {
 
 // Daily reminder to TI (Servicios y licencias, 2026-12-01): licenses and
 // services whose renewal is within 15 days or already past without a new date.
+// Since Impresoras (2026-12-02) the same email also lists low toner / ink
+// and printers without an answer for more than 24 h.
 export async function sendRenovacionesEmail(input: {
   to: string[];
   items: { nombre: string; detalle: string; cuando: string; vencida: boolean }[];
   url: string;
+  impresoras?: { nombre: string; detalle: string; cuando: string; vencida: boolean }[];
+  urlImpresoras?: string;
 }): Promise<void> {
   const destinos = input.to.filter((d) => !!d && d.includes("@"));
-  if (destinos.length === 0 || input.items.length === 0) return;
+  const impresoras = input.impresoras ?? [];
+  if (destinos.length === 0 || input.items.length + impresoras.length === 0) return;
   const settings = await getEmailSettings();
   const [transport, logoUrl] = await Promise.all([buildTransport(settings), fetchPlatformLogoUrl()]);
-  const bloques = input.items
-    .map(
-      (i) => `
+  const bloque = (i: { nombre: string; detalle: string; cuando: string; vencida: boolean }) => `
       <div style="margin:0 0 10px;padding:10px 14px;background:${i.vencida ? "#fdecec" : "#fdf3e3"};border-radius:10px;">
         <p style="margin:0 0 2px;font-weight:bold;color:#18181b;">${escapeHtml(i.nombre)} · <span style="color:${i.vencida ? "#b91c1c" : "#92400e"};">${escapeHtml(i.cuando)}</span></p>
         <p style="margin:0;font-size:13px;color:#52525b;">${escapeHtml(i.detalle)}</p>
-      </div>`,
-    )
-    .join("");
+      </div>`;
+  const subtitulo = (t: string) => `<p style="margin:16px 0 8px;font-size:13px;font-weight:bold;color:#3f3f46;text-transform:uppercase;letter-spacing:.04em;">${escapeHtml(t)}</p>`;
+  const ambos = input.items.length > 0 && impresoras.length > 0;
+  const renovaciones = input.items.length
+    ? `${ambos ? subtitulo("Renovaciones") : ""}${input.items.map(bloque).join("")}
+      <p style="margin:12px 0 0;font-size:13px;color:#52525b;">Cuando renueves, actualiza la fecha de renovación en el Inventario de TI para dejar de recibir este aviso.</p>`
+    : "";
+  const deImpresoras = impresoras.length
+    ? `${ambos ? subtitulo("Impresoras") : ""}${impresoras.map(bloque).join("")}
+      ${input.urlImpresoras ? `<p style="margin:12px 0 0;font-size:13px;color:#52525b;">Envía el tóner a cotizar desde <a href="${escapeHtml(input.urlImpresoras)}" style="color:#036E6C;">Inventario de TI › Impresoras</a>.</p>` : ""}`
+    : "";
 
+  const titulo = ambos
+    ? "Avisos diarios de TI: renovaciones e impresoras"
+    : impresoras.length
+      ? "Impresoras: tóner bajo o sin respuesta"
+      : "Renovaciones próximas de licencias y servicios";
   const html = buildBrandedEmailHtml({
-    title: "Renovaciones próximas de licencias y servicios",
-    bodyHtml: `
-      ${bloques}
-      <p style="margin:12px 0 0;font-size:13px;color:#52525b;">Cuando renueves, actualiza la fecha de renovación en el Inventario de TI para dejar de recibir este aviso.</p>
-    `,
+    title: titulo,
+    bodyHtml: `${renovaciones}${deImpresoras}`,
     ctaText: "Abrir Inventario de TI",
-    ctaUrl: input.url,
+    ctaUrl: input.items.length ? input.url : (input.urlImpresoras ?? input.url),
     logoUrl,
     footerText: PIE,
   });
+  const asunto = [
+    input.items.length && `Renovaciones próximas (${input.items.length})`,
+    impresoras.length && `Impresoras (${impresoras.length})`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   await Promise.all(
     destinos.map((to) =>
       transport.sendMail({
         from: fromAddress(settings),
         to,
-        subject: `Inventario TI · Renovaciones próximas (${input.items.length})`,
-        text: `${input.items.map((i) => `${i.nombre} (${i.cuando}): ${i.detalle}`).join("\n")}\n\n${input.url}`,
+        subject: `Inventario TI · ${asunto}`,
+        text: `${[...input.items, ...impresoras].map((i) => `${i.nombre} (${i.cuando}): ${i.detalle}`).join("\n")}\n\n${input.items.length ? input.url : (input.urlImpresoras ?? input.url)}`,
         html,
       }),
     ),
   );
+}
+
+// Impresoras (2026-12-02): a toner / ink quote request to the printer's
+// supplier, sent as the editable message TI wrote in the portal. The reply
+// goes to whoever sent it (reply-to), not to the platform's mailbox.
+export async function sendCotizacionEmail(input: {
+  to: string;
+  replyTo: string | null;
+  proveedor: string;
+  solicitante: string;
+  mensaje: string;
+}): Promise<void> {
+  const settings = await getEmailSettings();
+  const [transport, logoUrl] = await Promise.all([buildTransport(settings), fetchPlatformLogoUrl()]);
+  const parrafos = input.mensaje
+    .split(/\n{2,}/)
+    .map((p) => `<p style="margin:0 0 12px;">${escapeHtml(p).replace(/\n/g, "<br>")}</p>`)
+    .join("");
+  const logo = logoUrl
+    ? `<img src="${escapeHtml(logoUrl)}" alt="" width="36" height="36" style="border-radius:8px;display:block;margin:0 0 14px;" />`
+    : "";
+  const html = `<!doctype html>
+<html>
+  <body style="margin:0;padding:24px 16px;background:#ffffff;font-family:Arial,Helvetica,sans-serif;color:#27272a;font-size:15px;line-height:1.55;">
+    <div style="max-width:560px;">
+      ${logo}
+      ${parrafos}
+      <p style="margin:18px 0 0;font-size:12px;color:#71717a;">Enviado desde Gente Sánchez Business · Inventario de TI. Para responder, contesta este correo.</p>
+    </div>
+  </body>
+</html>`;
+  await transport.sendMail({
+    from: fromAddress(settings),
+    to: input.to,
+    ...(input.replyTo ? { replyTo: input.replyTo } : {}),
+    subject: `Solicitud de cotización de suministros de impresora · ${input.solicitante}`,
+    text: input.mensaje,
+    html,
+  });
 }

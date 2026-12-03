@@ -1,7 +1,7 @@
 // A small in-memory stand-in for the Supabase admin client, for tests of
 // code that runs several queries in a row (agent routes, server actions).
 // It covers the query-builder calls those use: select / insert / update /
-// upsert / delete with eq, neq, in, is, lt, lte, gt, gte, order, limit,
+// upsert / delete with eq, neq, in, is, ilike, lt, lte, gt, gte, order, limit,
 // range, maybeSingle, single and `.select()` after a write. Columns written
 // "a->>b" read a JSON field as text, like PostgREST. Selected columns are
 // ignored (whole rows come back).
@@ -94,6 +94,19 @@ export function crearFakeSupabase(inicial: Record<string, Row[]> = {}, tablas: R
     }
     is(col: string, v: unknown) {
       this.filtros.push((r) => (leer(r, col) ?? null) === v);
+      return this;
+    }
+    /** Case-insensitive match; `%` is any text and `_` one character, like Postgres. */
+    ilike(col: string, patron: string) {
+      const cuerpo = patron
+        .split("")
+        .map((c) => (c === "%" ? ".*" : c === "_" ? "." : c.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")))
+        .join("");
+      const re = new RegExp(`^${cuerpo}$`, "i");
+      this.filtros.push((r) => {
+        const v = leer(r, col);
+        return typeof v === "string" && re.test(v);
+      });
       return this;
     }
     /** Only `.not(col, "is", value)` is needed so far. */

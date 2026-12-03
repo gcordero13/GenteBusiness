@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { Bell, CalendarClock, ChevronRight, ClipboardList, FileText, KeyRound, Package, ReceiptText, UserX } from "lucide-react";
+import { Bell, CalendarClock, ChevronRight, ClipboardList, Droplets, FileText, KeyRound, Package, Printer, ReceiptText, Send, UserX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { PermisosInventario } from "@/lib/inventario/tipos";
@@ -17,16 +17,29 @@ const ICONO: Record<TipoAlerta, typeof Bell> = {
   cobro: ReceiptText,
   tarea: ClipboardList,
   stock: Package,
+  toner: Droplets,
+  impresora: Printer,
 };
 
 // "Alertas" in the inventory header (user, 2026-12-01): one place for
 // everything TI has to act on. Each alert jumps to the tab or page where it's
 // solved. Only Editar / Autorizar have alerts (the server applies the same
 // gates as the bell), so for read-only users the button isn't shown at all.
-export function PanelAlertas({ permisos, onCambiarTab }: { permisos: PermisosInventario; onCambiarTab: (t: Pestana) => void }) {
+// Low toner can be checked here and sent to quote (Impresoras, 2026-12-02):
+// `onCotizar` gets the supplies' keys and opens the Impresoras tab's dialog.
+export function PanelAlertas({
+  permisos,
+  onCambiarTab,
+  onCotizar,
+}: {
+  permisos: PermisosInventario;
+  onCambiarTab: (t: Pestana) => void;
+  onCotizar?: (claves: string[]) => void;
+}) {
   const visible = permisos.editar || permisos.autorizar;
   const [alertas, setAlertas] = useState<Alerta[] | null>(null);
   const [abierto, setAbierto] = useState(false);
+  const [marcadas, setMarcadas] = useState<Set<string>>(new Set());
   const raiz = useRef<HTMLDivElement>(null);
   const boton = useRef<HTMLButtonElement>(null);
   const panelId = useId();
@@ -62,6 +75,17 @@ export function PanelAlertas({ permisos, onCambiarTab }: { permisos: PermisosInv
 
   if (!visible) return null;
   const n = alertas?.length ?? 0;
+  const cotizables = new Set((alertas ?? []).flatMap((a) => (a.cotizar ? [a.cotizar] : [])));
+  const elegidas = [...marcadas].filter((c) => cotizables.has(c));
+
+  function marcar(clave: string) {
+    setMarcadas((m) => {
+      const sig = new Set(m);
+      if (sig.has(clave)) sig.delete(clave);
+      else sig.add(clave);
+      return sig;
+    });
+  }
 
   function alternar() {
     // Fresh numbers each time it opens: TI may have just solved something.
@@ -127,6 +151,32 @@ export function PanelAlertas({ permisos, onCambiarTab }: { permisos: PermisosInv
                     </>
                   );
                   const clase = "flex w-full items-start gap-3 px-4 py-2.5 text-left hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none";
+                  if (a.cotizar && onCotizar) {
+                    const clave = a.cotizar;
+                    return (
+                      <li key={a.id} className="flex items-stretch">
+                        <label className="flex shrink-0 cursor-pointer items-start py-3 pl-4" title="Elegir para enviar a cotizar">
+                          <input
+                            type="checkbox"
+                            className="mt-1 size-4 accent-[#036E6C]"
+                            checked={marcadas.has(clave)}
+                            onChange={() => marcar(clave)}
+                            aria-label={`Elegir ${a.titulo} para cotizar`}
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          className={cn(clase, "pl-3")}
+                          onClick={() => {
+                            if (a.destino.tipo === "tab") onCambiarTab(a.destino.tab);
+                            setAbierto(false);
+                          }}
+                        >
+                          {contenido}
+                        </button>
+                      </li>
+                    );
+                  }
                   return (
                     <li key={a.id}>
                       {a.destino.tipo === "url" ? (
@@ -151,6 +201,25 @@ export function PanelAlertas({ permisos, onCambiarTab }: { permisos: PermisosInv
               </ul>
             )}
           </div>
+          {onCotizar && cotizables.size > 0 && (
+            <div className="flex items-center justify-between gap-2 border-t px-4 py-2">
+              <span className="text-xs text-muted-foreground">{elegidas.length === 0 ? "Marca el tóner bajo que quieras cotizar." : `${elegidas.length} elegido${elegidas.length === 1 ? "" : "s"}`}</span>
+              <Button
+                type="button"
+                size="sm"
+                className="gap-1.5 bg-[#036E6C] text-white hover:bg-[#036E6C]/90"
+                disabled={elegidas.length === 0}
+                onClick={() => {
+                  onCotizar(elegidas);
+                  setMarcadas(new Set());
+                  setAbierto(false);
+                }}
+              >
+                <Send className="size-3.5" aria-hidden />
+                Enviar a cotizar
+              </Button>
+            </div>
+          )}
           <p className="border-t bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
             Las alertas de usuarios inactivos se repiten cada día a las 8:00 a.m. hasta resolverse.
           </p>

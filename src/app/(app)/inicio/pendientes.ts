@@ -94,7 +94,8 @@ async function contarInventario(supabase: Supabase): Promise<PendienteInicio[]> 
   const { data, error } = await supabase.rpc("inventario_resumen_campana");
   // cobros_por_aprobar arrived with the incidents migration; until it runs the
   // column is missing, so it counts as 0 instead of breaking the bell. Same
-  // for licencias_por_liberar and renovaciones_proximas (costs migration).
+  // for licencias_por_liberar and renovaciones_proximas (costs migration), and
+  // toner_bajo / impresoras_sin_respuesta (printers migration 20261203100000).
   const fila = (
     data as
       | {
@@ -103,6 +104,8 @@ async function contarInventario(supabase: Supabase): Promise<PendienteInicio[]> 
           cobros_por_aprobar?: number;
           licencias_por_liberar?: number;
           renovaciones_proximas?: number;
+          toner_bajo?: number;
+          impresoras_sin_respuesta?: number;
         }[]
       | null
   )?.[0];
@@ -147,6 +150,22 @@ async function contarInventario(supabase: Supabase): Promise<PendienteInicio[]> 
       nota: "Licencias y servicios",
       alerta: false,
       href: "/inventario-ti?tab=servicios",
+    },
+    {
+      clave: "inventario-toner",
+      titulo: "Tóner bajo",
+      n: fila.toner_bajo ?? 0,
+      nota: "Impresoras · sin enviar a cotizar",
+      alerta: false,
+      href: "/inventario-ti?tab=impresoras",
+    },
+    {
+      clave: "inventario-impresoras",
+      titulo: (fila.impresoras_sin_respuesta ?? 0) === 1 ? "Impresora sin respuesta" : "Impresoras sin respuesta",
+      n: fila.impresoras_sin_respuesta ?? 0,
+      nota: "Más de 24 h sin lectura del agente",
+      alerta: true,
+      href: "/inventario-ti?tab=impresoras",
     },
   ];
 }

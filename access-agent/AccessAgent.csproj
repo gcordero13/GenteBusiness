@@ -12,7 +12,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>AccessAgent</RootNamespace>
     <AssemblyName>AgenteControlAcceso</AssemblyName>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <DebugType>embedded</DebugType>
     <InvariantGlobalization>false</InvariantGlobalization>
     <SatelliteResourceLanguages>es</SatelliteResourceLanguages>

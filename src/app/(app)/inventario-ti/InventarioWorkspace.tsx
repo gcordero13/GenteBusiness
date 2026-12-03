@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { AlertTriangle, Download, LogIn, Plus, ReceiptText, Search, Settings2, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -22,10 +22,22 @@ import { ServiciosTab } from "./servicios/ServiciosTab";
 import { PresupuestoTab } from "./presupuesto/PresupuestoTab";
 import { TareasTab } from "./tareas/TareasTab";
 import { StockTab } from "./stock/StockTab";
+import { ImpresorasTab } from "./impresoras/ImpresorasTab";
 import { PanelAlertas } from "./alertas/PanelAlertas";
 import { BotonEscanear } from "./alertas/BotonEscanear";
 
-export type Pestana = "activos" | "personas" | "acuses" | "lineas" | "licencias" | "servicios" | "presupuesto" | "tareas" | "accesorios" | "consumibles";
+export type Pestana =
+  | "activos"
+  | "personas"
+  | "acuses"
+  | "lineas"
+  | "licencias"
+  | "servicios"
+  | "presupuesto"
+  | "tareas"
+  | "accesorios"
+  | "consumibles"
+  | "impresoras";
 
 /** Keeps the address bar in step so a reload (or a shared link) opens the same thing. */
 function ponerEnUrl(cambios: Record<string, string | null>) {
@@ -65,6 +77,8 @@ export function InventarioWorkspace({
   const [formulario, setFormulario] = useState<{ activo: Activo | null } | null>(null);
   const [entregar, setEntregar] = useState<{ contactoId?: string; activoIds?: string[] } | null>(null);
   const [retirar, setRetirar] = useState<{ contactoId: string; activoIds?: string[] } | null>(null);
+  // Low toner checked in the Alertas panel, handed to the Impresoras tab's quote dialog.
+  const [cotizar, setCotizar] = useState<string[] | null>(null);
 
   const contactoDe = useMemo(() => new Map(contactos.map((c) => [c.id, c])), [contactos]);
   const resumen = useMemo(() => kpis(activos, contactos), [activos, contactos]);
@@ -80,6 +94,8 @@ export function InventarioWorkspace({
     const q = sinAcentos(busquedaPersonas.trim());
     return actas.filter((a) => !q || sinAcentos(`${a.numero} ${a.persona}`).includes(q));
   }, [actas, busquedaPersonas]);
+
+  const limpiarCotizar = useCallback(() => setCotizar(null), []);
 
   const activo = activoId ? (activos.find((a) => a.id === activoId) ?? null) : null;
   const persona = personaId ? (contactoDe.get(personaId) ?? null) : null;
@@ -122,7 +138,14 @@ export function InventarioWorkspace({
           <p className="text-sm text-muted-foreground">Equipos de tecnología, a quién están asignados y sus acuses de recibo.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <PanelAlertas permisos={permisos} onCambiarTab={(t) => cambiarTab(t)} />
+          <PanelAlertas
+            permisos={permisos}
+            onCambiarTab={(t) => cambiarTab(t)}
+            onCotizar={(claves) => {
+              setCotizar(claves);
+              cambiarTab("impresoras");
+            }}
+          />
           <BotonEscanear activos={activos} onAbrir={(id) => abrirActivo(id)} />
           <a href="/inventario-ti/incidentes" className="inline-flex h-8 items-center gap-1.5 rounded-lg border bg-background px-3 text-sm font-medium hover:bg-muted">
             <ReceiptText className="size-4" aria-hidden />
@@ -193,6 +216,7 @@ export function InventarioWorkspace({
             { key: "tareas", label: "Tareas", n: null },
             { key: "accesorios", label: "Accesorios", n: null },
             { key: "consumibles", label: "Consumibles", n: null },
+            { key: "impresoras", label: "Impresoras", n: null },
           ] as const
         ).map((p) => (
           <button
@@ -226,6 +250,15 @@ export function InventarioWorkspace({
         <StockTab tipo="accesorio" permisos={permisos} contactos={contactos} activos={activos} empresas={empresas} />
       ) : tab === "consumibles" ? (
         <StockTab tipo="consumible" permisos={permisos} contactos={contactos} activos={activos} empresas={empresas} />
+      ) : tab === "impresoras" ? (
+        <ImpresorasTab
+          permisos={permisos}
+          contactos={contactos}
+          activos={activos}
+          empresas={empresas}
+          cotizarInicial={cotizar}
+          onCotizarUsado={limpiarCotizar}
+        />
       ) : tab === "activos" ? (
         <>
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-5">
