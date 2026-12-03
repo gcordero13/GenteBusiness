@@ -43,7 +43,7 @@ describe("PersonaAccesoPanel", { timeout: 15_000 }, () => {
     const confirmar = within(panel).getByRole("region", { name: "Confirmar cambios" });
     expect(within(confirmar).getByText("Tecnologia → 06:00 a 18:00, + Contabilidad, − RRHH")).toBeInTheDocument();
     expect(guardarPuertas).not.toHaveBeenCalled();
-    fireEvent.click(within(confirmar).getByRole("button", { name: "Confirmar" }));
+    fireEvent.click(within(confirmar).getByRole("button", { name: "Confirmar y enviar" }));
     await waitFor(() =>
       expect(guardarPuertas).toHaveBeenCalledWith(100, [
         { puerta_id: 23, franja_id: 2 },

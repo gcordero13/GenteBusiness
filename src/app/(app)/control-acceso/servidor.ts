@@ -67,7 +67,10 @@ interface ContactoRow {
   department_id: string | null;
   status: string | null;
   deactivated_at: string | null;
+  photo_url: string | null;
 }
+
+const CONTACTO_SELECT = "id, first_name, last_name, department_id, status, deactivated_at, photo_url";
 
 const nombreContacto = (c: { first_name: string | null; last_name: string | null }) => `${c.first_name ?? ""} ${c.last_name ?? ""}`.replace(/\s+/g, " ").trim();
 
@@ -111,12 +114,12 @@ export async function cargarDatos(admin: Admin, permisos: PermisosAcceso): Promi
 
   // Agenda: active people (for linking / new cards) + the linked ones that aren't active.
   const activosAgenda = await todas<ContactoRow>((d, h) =>
-    admin.from("contacts").select("id, first_name, last_name, department_id, status, deactivated_at").eq("status", "active").order("first_name").order("id").range(d, h),
+    admin.from("contacts").select(CONTACTO_SELECT).eq("status", "active").order("first_name").order("id").range(d, h),
   );
   const contactoPorId = new Map(activosAgenda.map((c) => [c.id, c]));
   const faltan = [...new Set(personas.map((p) => p.contacto_id).filter((id): id is string => Boolean(id) && !contactoPorId.has(id!)))];
   for (const parte of trozos(faltan, 200)) {
-    const { data, error } = await admin.from("contacts").select("id, first_name, last_name, department_id, status, deactivated_at").in("id", parte);
+    const { data, error } = await admin.from("contacts").select(CONTACTO_SELECT).in("id", parte);
     if (error) throw error;
     for (const c of (data ?? []) as ContactoRow[]) contactoPorId.set(c.id, c);
   }
@@ -124,7 +127,7 @@ export async function cargarDatos(admin: Admin, permisos: PermisosAcceso): Promi
   const vinculado = (id: string | null): ContactoVinculado | null => {
     const c = id ? contactoPorId.get(id) : undefined;
     if (!c) return null;
-    return { id: c.id, nombre: nombreContacto(c), departamento: c.department_id ? (deptoPorId.get(c.department_id) ?? null) : null, activo: c.status === "active" };
+    return { id: c.id, nombre: nombreContacto(c), departamento: c.department_id ? (deptoPorId.get(c.department_id) ?? null) : null, activo: c.status === "active", foto: c.photo_url?.trim() || null };
   };
 
   const permisosPorPersona = new Map<number, PermisoPuerta[]>();

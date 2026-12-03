@@ -53,7 +53,7 @@ beforeEach(() => {
       acc_cambios: [],
       acc_agente: [{ id: true, ultima_conexion_at: hace(0.5), version: "1.0.0", ultimo_snapshot_at: hace(3) }],
       contacts: [
-        { id: "c-ana", first_name: "Ana", last_name: "Díaz", department_id: "d1", status: "active", deactivated_at: null },
+        { id: "c-ana", first_name: "Ana", last_name: "Díaz", department_id: "d1", status: "active", deactivated_at: null, photo_url: "https://fotos.example/ana.jpg" },
         { id: "c-pedro", first_name: "Pedro", last_name: "Gómez", department_id: "d1", status: "deactivated", deactivated_at: hace(60 * 24) },
         { id: "c-luis", first_name: "Luis", last_name: "Mora", department_id: null, status: "active", deactivated_at: null },
       ],
@@ -80,7 +80,8 @@ describe("cargarControlAcceso", () => {
     expect(d.permisos).toEqual({ ver: true, agregar: true, editar: true });
     const ana = d.personas.find((p) => p.id === 100)!;
     expect(ana.permisos).toHaveLength(2);
-    expect(ana.contacto).toEqual({ id: "c-ana", nombre: "Ana Díaz", departamento: "Tecnología", activo: true });
+    expect(ana.contacto).toEqual({ id: "c-ana", nombre: "Ana Díaz", departamento: "Tecnología", activo: true, foto: "https://fotos.example/ana.jpg" });
+    expect(d.personas.find((p) => p.id === 101)!.contacto?.foto).toBeNull();
     expect(ana.cambioPendiente).toMatchObject({ id: "x", quitar: [24] });
     expect(d.controladoras[0].puertas.map((p) => [p.nombre, p.personas])).toEqual([
       ["Tecnologia", 2],

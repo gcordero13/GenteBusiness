@@ -1,28 +1,35 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, CheckCircle2, History, List, Plus, Search, UserX } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Clock, CreditCard, DoorOpen, Link2Off, Plus, RotateCcw, Search, UserX, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { mostrarGuardado } from "@/components/Guardado";
 import { cn } from "@/lib/utils";
-import { normalizarNombre } from "@/lib/controlAcceso/reglas";
-import type { DatosControlAcceso, DesactivadoConAcceso, PersonaAcceso } from "@/lib/controlAcceso/vista";
+import { normalizarNombre, resumenCambio } from "@/lib/controlAcceso/reglas";
+import { TIPOS_CAMBIO, type AgenteAcceso, type DatosControlAcceso, type DesactivadoConAcceso, type FilaHistorialAcceso, type PersonaAcceso } from "@/lib/controlAcceso/vista";
 import { Insignia, fecha } from "../inventario-ti/piezas";
+import { reintentarCambio } from "./actions";
 import { HistorialAccesoTab } from "./HistorialAccesoTab";
 import { NuevaTarjetaDialog } from "./NuevaTarjetaDialog";
 import { PersonaAccesoPanel } from "./PersonaAccesoPanel";
 import { PuertasTab } from "./PuertasTab";
-import { ChipsPuertas, InsigniaCambio, RetirarAccesosDialog, nombreGrupo } from "./piezas";
+import { AvatarPersona, ChipTarjeta, ChipsPuertas, EstadoTarjeta, InsigniaCambio, RetirarAccesosDialog, TEAL_TEXTO, haceCuanto, mismoNombre, nombreGrupo, useMinuto } from "./piezas";
 
 export type PestanaAcceso = "tarjetas" | "puertas" | "historial";
 /** "" = the first screen (only what needs attention now); "todas" = the whole list. */
 type Filtro = "" | "todas" | "sin_vincular" | "pendientes";
+type Nombres = { puerta: (id: number) => string; franja: (id: number) => string };
 
 const POR_PAGINA = 60;
 /** While something waits for the agent, reload every 15 s so the result shows up. */
 const REFRESCO_MS = 15_000;
 /** People touched lately, shown on the first screen. */
 const RECIENTES = 8;
+
+const FOCO = "outline-none focus-visible:ring-2 focus-visible:ring-[#04B1AF]/60 focus-visible:ring-offset-2 focus-visible:ring-offset-background";
+const CONTROL =
+  "h-11 rounded-xl border border-input bg-card text-sm shadow-xs transition-shadow focus-visible:border-[#04B1AF] focus-visible:ring-3 focus-visible:ring-[#04B1AF]/20 focus-visible:outline-none";
 
 /** Keeps the address bar in step so a reload (or a shared link) opens the same thing. */
 function ponerEnUrl(cambios: Record<string, string | null>) {
@@ -34,6 +41,9 @@ function ponerEnUrl(cambios: Record<string, string | null>) {
   window.history.replaceState(null, "", url);
 }
 
+const hora = (iso: string) => new Date(iso).toLocaleTimeString("es-DO", { hour: "2-digit", minute: "2-digit", timeZone: "America/Santo_Domingo" });
+const FECHA_CORTA = new Intl.DateTimeFormat("es-DO", { day: "numeric", month: "short", timeZone: "America/Santo_Domingo" });
+
 export function ControlAccesoWorkspace({ datos, tabInicial, personaInicial }: { datos: DatosControlAcceso; tabInicial: PestanaAcceso; personaInicial: number | null }) {
   const router = useRouter();
   const { permisos, personas, nuevas, controladoras, franjas, agente, desactivados } = datos;
@@ -44,6 +54,9 @@ export function ControlAccesoWorkspace({ datos, tabInicial, personaInicial }: { 
   const [nueva, setNueva] = useState(false);
   const [retirar, setRetirar] = useState<DesactivadoConAcceso | null>(null);
   const [limite, setLimite] = useState(POR_PAGINA);
+  const [errorAccion, setErrorAccion] = useState<string | null>(null);
+  const [reintentando, setReintentando] = useState<string | null>(null);
+  const [, iniciar] = useTransition();
 
   const porId = useMemo(() => new Map(personas.map((p) => [p.id, p])), [personas]);
   const nombrePuerta = useMemo(() => {
@@ -100,17 +113,19 @@ export function ControlAccesoWorkspace({ datos, tabInicial, personaInicial }: { 
   const enInicio = q.trim() === "" && filtro === "";
   const atencion = useMemo(() => personas.filter((p) => p.cambioPendiente || p.ultimoError), [personas]);
   const conError = atencion.filter((p) => !p.cambioPendiente).length;
-  const recientes = useMemo(() => {
+  const { recientes, ultimoDe } = useMemo(() => {
     const vistos = new Set(atencion.map((p) => p.id));
     const out: PersonaAcceso[] = [];
+    const ultimo = new Map<number, FilaHistorialAcceso>();
     for (const h of [...datos.historial].sort((a, b) => b.createdAt.localeCompare(a.createdAt))) {
       if (out.length >= RECIENTES) break;
       const p = h.personaId !== null ? porId.get(h.personaId) : undefined;
       if (!p || vistos.has(p.id)) continue;
       vistos.add(p.id);
       out.push(p);
+      ultimo.set(p.id, h);
     }
-    return out;
+    return { recientes: out, ultimoDe: ultimo };
   }, [datos.historial, porId, atencion]);
 
   function cambiarTab(t: PestanaAcceso) {
@@ -122,37 +137,114 @@ export function ControlAccesoWorkspace({ datos, tabInicial, personaInicial }: { 
     setPersonaId(id);
     ponerEnUrl({ persona: id === null ? null : String(id) });
   }
+  function filtrar(f: Filtro) {
+    setFiltro(f);
+    setLimite(POR_PAGINA);
+  }
+  function reintentar(id: string) {
+    setErrorAccion(null);
+    setReintentando(id);
+    iniciar(async () => {
+      const r = await reintentarCambio(id);
+      setReintentando(null);
+      if (r.error) return setErrorAccion(r.error);
+      mostrarGuardado("Reintento en cola");
+      router.refresh();
+    });
+  }
 
   const nPuertas = controladoras.reduce((s, c) => s + c.puertas.length, 0);
+  const puertasActivas = controladoras.reduce((s, c) => s + c.puertas.filter((p) => p.habilitada).length, 0);
+  const responden = controladoras.filter((c) => c.estado === "responde").length;
+  const enCola = conPendientes + conError;
+  const nombres: Nombres = { puerta: nombrePuerta, franja: nombreFranja };
+  const fila = { nombres, onAbrir: abrirPersona, puedeReintentar: permisos.editar, reintentando, onReintentar: reintentar };
+
+  const kpis: { clave: string; valor: number; unidad?: string; etiqueta: string; icono: LucideIcon; acento: Acento; filtro: Filtro | null; movil: boolean; titulo?: string; nombre?: string }[] = [
+    {
+      clave: "tarjetas",
+      valor: personas.length,
+      etiqueta: "Tarjetas",
+      icono: CreditCard,
+      acento: "teal",
+      filtro: "todas",
+      movil: true,
+      titulo: nuevas.length > 0 ? `${nuevas.length} ${nuevas.length === 1 ? "nueva" : "nuevas"} en cola` : undefined,
+    },
+    {
+      clave: "puertas",
+      valor: puertasActivas,
+      unidad: puertasActivas === 1 ? "puerta" : "puertas",
+      etiqueta: controladoras.length === 0 ? "Sin datos del agente" : `${responden} de ${controladoras.length} controladoras responden`,
+      icono: DoorOpen,
+      nombre: "Puertas activas",
+      acento: controladoras.length > 0 && responden < controladoras.length ? "amber" : "blue",
+      filtro: null,
+      movil: false,
+    },
+    {
+      clave: "cola",
+      valor: enCola,
+      etiqueta: "En cola o con error",
+      icono: Clock,
+      acento: enCola > 0 ? "amber" : "slate",
+      filtro: "pendientes",
+      movil: true,
+      titulo: conError > 0 ? `${conError} con error` : undefined,
+    },
+    { clave: "sin_vincular", valor: sinVincular, etiqueta: "Sin vincular a la Agenda", icono: Link2Off, acento: "slate", filtro: "sin_vincular", movil: false },
+  ];
 
   return (
-    <div className="space-y-4 pb-20">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="space-y-1">
-          <h1 className="text-2xl font-bold tracking-tight">Control de acceso</h1>
+    <div className="space-y-5 pb-20">
+      <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+        <div className="min-w-0 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <h1 className="text-2xl font-bold tracking-tight sm:text-[28px]">Control de acceso</h1>
+            <PildoraAgente agente={agente} onClick={() => cambiarTab("puertas")} />
+          </div>
           <p className="text-sm text-muted-foreground">Tarjetas y puertas de las oficinas en N3000: consulta, da y retira accesos. El agente del servidor aplica cada cambio.</p>
         </div>
         {permisos.agregar && (
-          <Button className="gap-1.5 bg-[#036E6C] text-white hover:bg-[#036E6C]/90" onClick={() => setNueva(true)}>
+          <Button className="h-11 gap-2 rounded-xl bg-[#036E6C] px-[18px] text-sm font-semibold text-white shadow-sm hover:bg-[#036E6C]/90" onClick={() => setNueva(true)}>
             <Plus className="size-4" aria-hidden />
             Nueva tarjeta
           </Button>
         )}
-      </div>
+      </header>
+
+      <section aria-label="Resumen" className="grid grid-cols-2 gap-2.5 sm:gap-3.5 xl:grid-cols-4">
+        {kpis.map((k) => {
+          const activa = tab === "tarjetas" && k.filtro !== null && filtro === k.filtro;
+          return (
+            <Kpi
+              key={k.clave}
+              {...k}
+              activa={activa}
+              onClick={() => {
+                if (k.filtro === null) return cambiarTab("puertas");
+                if (tab !== "tarjetas") cambiarTab("tarjetas");
+                filtrar(activa ? "" : k.filtro);
+              }}
+            />
+          );
+        })}
+      </section>
 
       {agente.estado !== "conectado" && (
-        <div role="alert" className="flex gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
-          <span>
+        <div role="alert" className="flex items-center gap-3.5 rounded-2xl border border-amber-200 bg-card px-4 py-3 text-sm dark:border-amber-900/70">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300" aria-hidden>
+            <AlertTriangle className="size-[18px]" />
+          </span>
+          <span className="leading-snug text-muted-foreground">
             {agente.estado === "nunca" ? (
               <>
-                <strong>El agente aún no se ha conectado.</strong> Los cambios quedan en cola hasta que se instale en el servidor de N3000.
+                <strong className="font-semibold text-amber-800 dark:text-amber-300">El agente aún no se ha conectado.</strong> Los cambios quedan en cola hasta que se instale en el servidor de N3000.
               </>
             ) : (
               <>
-                <strong>El agente no responde</strong> desde {fecha(agente.ultimaConexionAt)}
-                {agente.ultimaConexionAt ? ` a las ${new Date(agente.ultimaConexionAt).toLocaleTimeString("es-DO", { hour: "2-digit", minute: "2-digit", timeZone: "America/Santo_Domingo" })}` : ""}. Los
-                cambios quedan en cola y se aplican cuando vuelva.
+                <strong className="font-semibold text-amber-800 dark:text-amber-300">El agente no responde</strong> desde {fecha(agente.ultimaConexionAt)}
+                {agente.ultimaConexionAt ? ` a las ${hora(agente.ultimaConexionAt)}` : ""}. Los cambios quedan en cola y se aplican cuando vuelva.
               </>
             )}
           </span>
@@ -160,70 +252,71 @@ export function ControlAccesoWorkspace({ datos, tabInicial, personaInicial }: { 
       )}
 
       {desactivados.length > 0 && (
-        <section aria-label="Desactivados con acceso" className="space-y-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
-          <p className="flex items-center gap-2 font-semibold">
-            <UserX className="size-4 shrink-0" aria-hidden />
-            {desactivados.length === 1 ? "1 persona desactivada en la Agenda todavía tiene acceso" : `${desactivados.length} personas desactivadas en la Agenda todavía tienen acceso`}
-          </p>
-          <ul className="space-y-1">
-            {desactivados.map((d) => (
-              <li key={d.personaId} className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <button type="button" onClick={() => abrirPersona(d.personaId)} className="font-medium hover:underline">
+        <section aria-label="Desactivados con acceso" className="divide-y divide-red-100 overflow-hidden rounded-2xl border border-red-200 bg-card dark:divide-red-900/40 dark:border-red-900/60">
+          {desactivados.map((d) => (
+            <div key={d.personaId} className="flex flex-wrap items-center gap-x-3.5 gap-y-2 px-4 py-3">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300" aria-hidden>
+                <UserX className="size-[18px]" />
+              </span>
+              <p className="min-w-0 flex-[1_1_16rem] text-sm leading-snug text-muted-foreground">
+                <button type="button" onClick={() => abrirPersona(d.personaId)} className={cn("rounded font-semibold text-red-700 hover:underline dark:text-red-300", FOCO)}>
                   {d.contactoNombre}
-                </button>
-                <span className="text-xs opacity-80 tabular-nums">
-                  Tarjeta {d.tarjeta ?? "—"} · {d.puertas} {d.puertas === 1 ? "puerta" : "puertas"}
-                  {d.desactivadoAt ? ` · desactivada el ${fecha(d.desactivadoAt)}` : ""}
-                </span>
-                {d.pendiente ? (
-                  <Insignia tono="warn">Cambio en cola</Insignia>
-                ) : (
-                  permisos.editar && (
-                    <Button size="sm" variant="outline" className="h-7 border-red-300 bg-background text-red-700 hover:bg-red-100 dark:border-red-900 dark:text-red-300" onClick={() => setRetirar(d)}>
-                      Retirar acceso
-                    </Button>
-                  )
-                )}
-              </li>
-            ))}
-          </ul>
+                </button>{" "}
+                fue desactivado en la Agenda{d.desactivadoAt ? ` el ${FECHA_CORTA.format(new Date(d.desactivadoAt))}` : ""} y todavía abre {d.puertas} {d.puertas === 1 ? "puerta" : "puertas"}
+                {d.tarjeta !== null ? ` (tarjeta ${d.tarjeta})` : ""}.
+              </p>
+              {d.pendiente ? (
+                <Insignia tono="warn">Cambio en cola</Insignia>
+              ) : (
+                permisos.editar && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-9 rounded-[9px] border-red-300 px-3.5 text-[13px] font-semibold text-red-700 hover:bg-red-50 hover:text-red-800 dark:border-red-900 dark:text-red-300 dark:hover:bg-red-950/40"
+                    onClick={() => setRetirar(d)}
+                  >
+                    Retirar acceso
+                  </Button>
+                )
+              )}
+            </div>
+          ))}
         </section>
       )}
 
-      <div role="tablist" aria-label="Secciones" className="flex max-w-full gap-0.5 overflow-x-auto rounded-xl bg-muted p-1">
-        {(
-          [
-            { key: "tarjetas", label: "Tarjetas", n: personas.length },
-            { key: "puertas", label: "Puertas", n: nPuertas },
-            { key: "historial", label: "Historial", n: null },
-          ] as const
-        ).map((p) => (
-          <button
-            key={p.key}
-            type="button"
-            role="tab"
-            aria-selected={tab === p.key}
-            onClick={() => cambiarTab(p.key)}
-            className={cn(
-              "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-sm transition-colors",
-              tab === p.key ? "bg-background font-semibold shadow-sm" : "font-medium text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {p.label}
-            {p.n !== null && <span className="tabular-nums opacity-70">{p.n}</span>}
-          </button>
-        ))}
-      </div>
-
-      {tab === "puertas" ? (
-        <PuertasTab controladoras={controladoras} agente={agente} />
-      ) : tab === "historial" ? (
-        <HistorialAccesoTab historial={datos.historial} nombrePuerta={nombrePuerta} nombreFranja={nombreFranja} puedeEditar={permisos.editar} onAbrirPersona={(id) => abrirPersona(id)} />
-      ) : (
-        <>
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="relative min-w-60 flex-1 sm:max-w-md">
-              <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+      <div className="flex flex-wrap items-center gap-3">
+        <div role="tablist" aria-label="Secciones" className="flex max-w-full shrink-0 gap-1 overflow-x-auto rounded-xl bg-muted p-1">
+          {(
+            [
+              { key: "tarjetas", label: "Tarjetas", n: personas.length },
+              { key: "puertas", label: "Puertas", n: nPuertas },
+              { key: "historial", label: "Historial", n: null },
+            ] as const
+          ).map((p) => {
+            const activa = tab === p.key;
+            return (
+              <button
+                key={p.key}
+                type="button"
+                role="tab"
+                aria-selected={activa}
+                onClick={() => cambiarTab(p.key)}
+                className={cn(
+                  "inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-[9px] px-3.5 text-[13px] whitespace-nowrap transition-colors",
+                  FOCO,
+                  activa ? "bg-background font-semibold text-foreground shadow-sm dark:bg-zinc-700" : "font-medium text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {p.label}
+                {p.n !== null && <span className="text-xs tabular-nums opacity-60">{p.n}</span>}
+              </button>
+            );
+          })}
+        </div>
+        {tab === "tarjetas" && (
+          <>
+            <label className="relative min-w-0 flex-[1_1_18rem]">
+              <Search className="pointer-events-none absolute top-1/2 left-3.5 size-[18px] -translate-y-1/2 text-muted-foreground" aria-hidden />
               <input
                 type="search"
                 value={q}
@@ -231,88 +324,95 @@ export function ControlAccesoWorkspace({ datos, tabInicial, personaInicial }: { 
                   setQ(e.target.value);
                   setLimite(POR_PAGINA);
                 }}
-                placeholder="Busca una tarjeta o una persona…"
+                placeholder="Busca por número de tarjeta o nombre…"
                 aria-label="Buscar tarjetas"
-                className="h-10 w-full rounded-lg border border-input bg-background pr-3 pl-9 text-sm"
+                className={cn(CONTROL, "w-full pr-3 pl-[42px] placeholder:text-muted-foreground/80")}
               />
             </label>
-            <select
-              aria-label="Filtro"
-              value={filtro}
-              onChange={(e) => {
-                setFiltro(e.target.value as Filtro);
-                setLimite(POR_PAGINA);
-              }}
-              className="h-10 rounded-lg border border-input bg-background px-2 text-sm"
-            >
+            <select aria-label="Filtro" value={filtro} onChange={(e) => filtrar(e.target.value as Filtro)} className={cn(CONTROL, "min-w-0 flex-[0_1_auto] px-3")}>
               <option value="">Lo de ahora</option>
               <option value="todas">Todas las tarjetas ({personas.length})</option>
               <option value="sin_vincular">Sin vincular a la Agenda ({sinVincular})</option>
-              <option value="pendientes">Pendientes o con error ({conPendientes + conError})</option>
+              <option value="pendientes">Pendientes o con error ({enCola})</option>
             </select>
-            {!enInicio && (
-              <span className="ml-auto text-xs text-muted-foreground">
-                {visibles.length + nuevasVisibles.length} {visibles.length + nuevasVisibles.length === 1 ? "tarjeta" : "tarjetas"}
-              </span>
-            )}
-          </div>
+          </>
+        )}
+      </div>
 
+      {tab === "puertas" ? (
+        <PuertasTab controladoras={controladoras} agente={agente} />
+      ) : tab === "historial" ? (
+        <HistorialAccesoTab historial={datos.historial} nombrePuerta={nombrePuerta} nombreFranja={nombreFranja} puedeEditar={permisos.editar} onAbrirPersona={(id) => abrirPersona(id)} />
+      ) : (
+        <div className="space-y-6">
+          {errorAccion && (
+            <p role="alert" className="rounded-xl bg-red-50 px-4 py-2.5 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300">
+              {errorAccion}
+            </p>
+          )}
           {enInicio ? (
-            <div className="space-y-5">
+            <>
               {nuevas.length + atencion.length > 0 ? (
-                <section aria-labelledby="acc-atencion" className="space-y-2">
-                  <h2 id="acc-atencion" className="flex items-center gap-2 text-sm font-semibold">
-                    <AlertTriangle className="size-4 text-amber-600" aria-hidden />
-                    Requieren atención
-                    <span className="font-normal text-muted-foreground">· en cola o con error</span>
+                <section aria-labelledby="acc-atencion" className="space-y-2.5">
+                  <h2 id="acc-atencion" className="text-sm font-semibold">
+                    Requieren atención <span className="font-medium text-muted-foreground">· en cola o con error</span>
                   </h2>
-                  <TablaTarjetas personas={atencion} nuevas={nuevas} grupos={datos.grupos} nombrePuerta={nombrePuerta} onAbrir={abrirPersona} vacio="" />
+                  <ListaTarjetas etiqueta="Requieren atención" personas={atencion} nuevas={nuevas} grupos={datos.grupos} fila={fila} vacio="" />
                 </section>
               ) : (
-                <p className="flex items-center gap-2 rounded-xl border bg-card px-4 py-3 text-sm text-muted-foreground shadow-sm">
-                  <CheckCircle2 className="size-4 text-emerald-600" aria-hidden />
+                <p className="flex items-center gap-3 rounded-2xl border bg-card px-4 py-3.5 text-sm text-muted-foreground">
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300" aria-hidden>
+                    <CheckCircle2 className="size-[18px]" />
+                  </span>
                   Todo al día: no hay cambios en cola ni con error.
                 </p>
               )}
               {recientes.length > 0 && (
-                <section aria-labelledby="acc-recientes" className="space-y-2">
-                  <h2 id="acc-recientes" className="flex items-center gap-2 text-sm font-semibold">
-                    <History className="size-4 text-muted-foreground" aria-hidden />
+                <section aria-labelledby="acc-recientes" className="space-y-2.5">
+                  <h2 id="acc-recientes" className="text-sm font-semibold">
                     Cambios recientes
                   </h2>
-                  <TablaTarjetas personas={recientes} nuevas={[]} grupos={datos.grupos} nombrePuerta={nombrePuerta} onAbrir={abrirPersona} vacio="" />
+                  <ListaTarjetas etiqueta="Cambios recientes" personas={recientes} nuevas={[]} grupos={datos.grupos} fila={fila} ultimoDe={ultimoDe} vacio="" />
                 </section>
               )}
-              <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-dashed px-4 py-4 text-sm text-muted-foreground">
-                <span>
-                  Para ver a alguien, búscalo por tarjeta o nombre. Hay {personas.length} {personas.length === 1 ? "tarjeta" : "tarjetas"} en total.
-                </span>
-                <Button variant="outline" size="sm" className="gap-1.5" onClick={() => setFiltro("todas")}>
-                  <List className="size-4" aria-hidden />
-                  Ver todas
+              <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-zinc-300 px-4 py-4 text-center text-sm text-muted-foreground sm:flex-row dark:border-zinc-700">
+                Para ver a alguien más, búscalo arriba.
+                <Button variant="outline" className="h-9 rounded-[9px] px-3.5 text-[13px] font-semibold" onClick={() => filtrar("todas")}>
+                  Ver las {personas.length} tarjetas
                 </Button>
               </div>
-            </div>
+            </>
           ) : (
             <>
-              <TablaTarjetas
+              <div className="-mt-2 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span className="tabular-nums">
+                  {visibles.length + nuevasVisibles.length} {visibles.length + nuevasVisibles.length === 1 ? "tarjeta" : "tarjetas"}
+                </span>
+                <button type="button" onClick={() => {
+                    setQ("");
+                    filtrar("");
+                  }} className={cn("rounded font-medium hover:underline", TEAL_TEXTO, FOCO)}>
+                  Volver a lo de ahora
+                </button>
+              </div>
+              <ListaTarjetas
+                etiqueta="Tarjetas"
                 personas={visibles.slice(0, limite)}
                 nuevas={nuevasVisibles}
                 grupos={datos.grupos}
-                nombrePuerta={nombrePuerta}
-                onAbrir={abrirPersona}
+                fila={fila}
                 vacio={personas.length === 0 ? "Todavía no hay tarjetas: llegan con la primera lectura del agente." : "Ninguna tarjeta coincide con la búsqueda."}
               />
               {visibles.length > limite && (
                 <div className="flex justify-center">
-                  <Button variant="outline" size="sm" onClick={() => setLimite((l) => l + POR_PAGINA * 2)}>
+                  <Button variant="outline" className="h-9 rounded-[9px] px-4" onClick={() => setLimite((l) => l + POR_PAGINA * 2)}>
                     Mostrar más ({visibles.length - limite} restantes)
                   </Button>
                 </div>
               )}
             </>
           )}
-        </>
+        </div>
       )}
 
       {persona && (
@@ -341,103 +441,251 @@ export function ControlAccesoWorkspace({ datos, tabInicial, personaInicial }: { 
   );
 }
 
-function TablaTarjetas({
-  personas,
-  nuevas,
-  grupos,
-  nombrePuerta,
-  onAbrir,
-  vacio,
-}: {
-  personas: PersonaAcceso[];
-  nuevas: DatosControlAcceso["nuevas"];
-  grupos: DatosControlAcceso["grupos"];
-  nombrePuerta: (id: number) => string;
-  onAbrir: (id: number) => void;
-  vacio: string;
-}) {
+/** Agent status next to the title: green when connected, amber when silent, grey before its first connection. */
+function PildoraAgente({ agente, onClick }: { agente: AgenteAcceso; onClick: () => void }) {
+  const minuto = useMinuto();
+  const hace = haceCuanto(agente.ultimaConexionAt, minuto);
+  const e = {
+    conectado: { texto: "Agente conectado", punto: "bg-emerald-500", caja: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300" },
+    sin_respuesta: { texto: "Sin respuesta", punto: "bg-amber-500", caja: "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300" },
+    nunca: { texto: "Nunca se ha conectado", punto: "bg-zinc-400", caja: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300" },
+  }[agente.estado];
   return (
-    <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
-      <table className="w-full min-w-[760px] text-sm">
-        <thead className="bg-muted/60 text-left text-xs text-muted-foreground">
-          <tr>
-            <th className="px-3 py-2 font-medium">Tarjeta</th>
-            <th className="px-3 py-2 font-medium">Persona</th>
-            <th className="px-3 py-2 font-medium">Grupo</th>
-            <th className="px-3 py-2 font-medium">Puertas</th>
-            <th className="px-3 py-2 font-medium">Estado</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y">
-          {nuevas.map((n) => (
-            <tr key={n.cambioId} className="bg-[#04B1AF]/4">
-              <td className="px-3 py-2 font-medium tabular-nums">{n.tarjeta}</td>
-              <td className="px-3 py-2">
-                <span className="block font-medium">{n.nombre}</span>
-                <span className="block text-xs text-muted-foreground">Tarjeta nueva, aún no está en N3000</span>
-              </td>
-              <td className="px-3 py-2 text-xs">{nombreGrupo(grupos.find((g) => g.id === n.grupoId)?.nombre ?? null) || "—"}</td>
-              <td className="px-3 py-2">
-                <ChipsPuertas permisos={n.agregar} nombrePuerta={nombrePuerta} />
-              </td>
-              <td className="px-3 py-2">
-                <InsigniaCambio estado={n.estado} />
-              </td>
-            </tr>
-          ))}
-          {personas.length === 0 && nuevas.length === 0 ? (
-            <tr>
-              <td colSpan={5} className="px-3 py-12 text-center text-muted-foreground">
-                {vacio}
-              </td>
-            </tr>
-          ) : (
-            personas.map((p) => <FilaPersona key={p.id} persona={p} nombrePuerta={nombrePuerta} onAbrir={() => onAbrir(p.id)} />)
-          )}
-        </tbody>
-      </table>
-    </div>
+    <button
+      type="button"
+      onClick={onClick}
+      title={agente.version ? `Agente de N3000 · versión ${agente.version}` : "Agente de N3000"}
+      className={cn("inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold whitespace-nowrap transition-opacity hover:opacity-85", e.caja, FOCO)}
+    >
+      <span className="relative flex size-[7px]" aria-hidden>
+        {agente.estado === "conectado" && <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-60" />}
+        <span className={cn("relative inline-flex size-[7px] rounded-full", e.punto)} />
+      </span>
+      {e.texto}
+      {agente.estado !== "nunca" && hace && <span className="font-medium opacity-80"> · {hace}</span>}
+    </button>
   );
 }
 
-function FilaPersona({ persona: p, nombrePuerta, onAbrir }: { persona: PersonaAcceso; nombrePuerta: (id: number) => string; onAbrir: () => void }) {
+const ACENTOS = {
+  teal: { caja: "", icono: "bg-[#E6F7F7] text-[#036E6C] dark:bg-[#04B1AF]/15 dark:text-[#5FD6D4]", texto: "" },
+  blue: { caja: "", icono: "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300", texto: "" },
+  amber: {
+    caja: "border-amber-200 bg-amber-50 dark:border-amber-900/70 dark:bg-amber-950/30",
+    icono: "bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-300",
+    texto: "text-amber-900 dark:text-amber-200",
+  },
+  slate: { caja: "", icono: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300", texto: "" },
+};
+type Acento = keyof typeof ACENTOS;
+
+function Kpi({
+  valor,
+  unidad,
+  etiqueta,
+  icono: Icono,
+  acento,
+  filtro,
+  activa,
+  movil,
+  titulo,
+  nombre,
+  onClick,
+}: {
+  valor: number;
+  unidad?: string;
+  etiqueta: string;
+  icono: LucideIcon;
+  acento: Acento;
+  filtro: Filtro | null;
+  activa: boolean;
+  movil: boolean;
+  titulo?: string;
+  nombre?: string;
+  onClick: () => void;
+}) {
+  const a = ACENTOS[acento];
   return (
-    <tr className="cursor-pointer hover:bg-muted/40" onClick={onAbrir}>
-      <td className="px-3 py-2 font-medium tabular-nums">{p.tarjeta ?? "—"}</td>
-      <td className="px-3 py-2">
-        <button
-          type="button"
-          className="block text-left font-medium hover:underline"
-          onClick={(e) => {
-            e.stopPropagation();
-            onAbrir();
-          }}
-        >
-          {p.nombre}
-        </button>
+    <button
+      type="button"
+      aria-pressed={filtro !== null ? activa : undefined}
+      aria-label={nombre ? `${nombre}: ${valor} (${etiqueta})` : `${etiqueta}: ${valor}${titulo ? ` (${titulo})` : ""}`}
+      onClick={onClick}
+      title={titulo}
+      className={cn(
+        "items-center gap-3.5 rounded-2xl border bg-card px-3.5 py-3 text-left transition-all hover:-translate-y-px hover:shadow-md sm:px-[18px] sm:py-4",
+        movil ? "flex" : "hidden sm:flex",
+        a.caja,
+        FOCO,
+        activa ? "border-[#04B1AF] ring-1 ring-[#04B1AF]" : "hover:border-[#04B1AF]/50",
+      )}
+    >
+      <span className={cn("hidden size-11 shrink-0 items-center justify-center rounded-xl sm:flex", a.icono)} aria-hidden>
+        <Icono className="size-[22px]" strokeWidth={1.8} />
+      </span>
+      <span className="flex min-w-0 flex-col">
+        <span className={cn("text-[22px] leading-tight font-bold tabular-nums sm:text-[26px]", a.texto)}>
+          {valor}
+          {unidad && <span className="text-sm font-medium text-muted-foreground"> {unidad}</span>}
+        </span>
+        <span className={cn("truncate text-xs text-muted-foreground sm:text-[13px]", a.texto)}>{etiqueta}</span>
+      </span>
+    </button>
+  );
+}
+
+type PropsFila = {
+  nombres: Nombres;
+  onAbrir: (id: number) => void;
+  puedeReintentar: boolean;
+  reintentando: string | null;
+  onReintentar: (cambioId: string) => void;
+};
+
+// Phones: a stacked card per person (who + state, then card and doors).
+// From md up: one row with columns, the list in a single card.
+const GRID = "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-3 md:grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,2.6fr)_minmax(0,1fr)] md:gap-4";
+const LISTA = "space-y-2.5 md:space-y-0 md:divide-y md:overflow-hidden md:rounded-2xl md:border md:bg-card";
+const ITEM = "relative rounded-2xl border bg-card p-3.5 md:rounded-none md:border-0 md:bg-transparent md:px-[18px] md:py-3.5";
+
+function ListaTarjetas({
+  etiqueta,
+  personas,
+  nuevas,
+  grupos,
+  fila,
+  ultimoDe,
+  vacio,
+}: {
+  etiqueta: string;
+  personas: PersonaAcceso[];
+  nuevas: DatosControlAcceso["nuevas"];
+  grupos: DatosControlAcceso["grupos"];
+  fila: PropsFila;
+  ultimoDe?: Map<number, FilaHistorialAcceso>;
+  vacio: string;
+}) {
+  if (personas.length === 0 && nuevas.length === 0)
+    return (
+      <div className="flex flex-col items-center gap-2 rounded-2xl border bg-card px-4 py-12 text-center text-sm text-muted-foreground">
+        <Search className="size-5 opacity-60" aria-hidden />
+        {vacio}
+      </div>
+    );
+  return (
+    <ul aria-label={etiqueta} className={LISTA}>
+      {nuevas.map((n) => (
+        <li key={n.cambioId} className={cn(ITEM, "bg-[#04B1AF]/[0.04] md:bg-[#04B1AF]/[0.04]")}>
+          <div className={GRID}>
+            <div className="flex min-w-0 items-center gap-3">
+              <span className={cn("flex size-[42px] shrink-0 items-center justify-center rounded-full border-2 border-dashed border-[#04B1AF]/60", TEAL_TEXTO)} aria-hidden>
+                <Plus className="size-4" />
+              </span>
+              <div className="min-w-0 flex-1 overflow-hidden">
+                <p className="truncate text-sm font-semibold">{n.nombre}</p>
+                <p className="truncate text-xs text-muted-foreground">
+                  Tarjeta nueva, aún no está en N3000{nombreGrupo(grupos.find((g) => g.id === n.grupoId)?.nombre ?? null) ? ` · ${nombreGrupo(grupos.find((g) => g.id === n.grupoId)?.nombre ?? null)}` : ""}
+                </p>
+              </div>
+            </div>
+            <div className="col-span-2 row-start-2 flex flex-wrap items-center gap-1.5 md:contents">
+              <ChipTarjeta tarjeta={n.tarjeta} />
+              <ChipsPuertas permisos={[]} cambio={{ agregar: n.agregar }} nombrePuerta={fila.nombres.puerta} />
+            </div>
+            <div className="col-start-2 row-start-1 justify-self-end md:col-start-4">
+              <InsigniaCambio estado={n.estado} />
+            </div>
+          </div>
+        </li>
+      ))}
+      {personas.map((p) => (
+        <FilaPersona key={p.id} persona={p} ultimo={ultimoDe?.get(p.id)} {...fila} />
+      ))}
+    </ul>
+  );
+}
+
+function FilaPersona({ persona: p, ultimo, nombres, onAbrir, puedeReintentar, reintentando, onReintentar }: { persona: PersonaAcceso; ultimo?: FilaHistorialAcceso } & PropsFila) {
+  const minuto = useMinuto();
+  const principal = p.contacto?.nombre ?? p.nombre;
+  const otroNombre = p.contacto && !mismoNombre(p.contacto.nombre, p.nombre);
+  const departamento = p.contacto?.departamento ?? (p.contacto ? null : nombreGrupo(p.grupo) || null);
+  const error = !p.cambioPendiente ? p.ultimoError : null;
+  const errorId = error?.id;
+  const botonReintentar = (clase: string) =>
+    errorId && puedeReintentar ? (
+      <Button
+        type="button"
+        variant="outline"
+        onClick={() => onReintentar(errorId)}
+        disabled={reintentando !== null}
+        className={cn("relative z-10 h-[30px] gap-1 rounded-lg px-2.5 text-xs font-semibold", TEAL_TEXTO, clase)}
+      >
+        <RotateCcw className="size-3.5" aria-hidden />
+        {reintentando === errorId ? "Reintentando…" : "Reintentar"}
+      </Button>
+    ) : null;
+
+  let detalle: React.ReactNode;
+  if (error) {
+    detalle = <span className="line-clamp-2 block text-red-700 dark:text-red-300">{error.error ?? "El último cambio no se aplicó"}</span>;
+  } else if (ultimo && !p.cambioPendiente) {
+    const que = resumenCambio(ultimo, nombres) || TIPOS_CAMBIO[ultimo.tipo].toLowerCase();
+    const cuando = haceCuanto(ultimo.createdAt, minuto);
+    detalle = (
+      <span className="block truncate">
+        {[departamento, ultimo.tipo === "nueva" ? "tarjeta nueva" : que, cuando].filter(Boolean).join(" · ")}
+      </span>
+    );
+  } else {
+    detalle = (
+      <span className="flex min-w-0 flex-wrap items-center gap-x-1.5">
         {p.contacto ? (
-          <span className={cn("block truncate text-xs", p.contacto.activo ? "text-muted-foreground" : "text-red-700 dark:text-red-300")}>
-            {p.contacto.nombre}
-            {p.contacto.departamento ? ` · ${p.contacto.departamento}` : ""}
-            {!p.contacto.activo ? " · desactivada" : ""}
+          <>
+            {departamento && <span className="truncate">{departamento}</span>}
+            {otroNombre && (
+              <span className="truncate">
+                {departamento && <span aria-hidden>· </span>}en N3000: <span>{p.nombre}</span>
+              </span>
+            )}
+            {!p.contacto.activo && <span className="font-medium text-red-700 dark:text-red-300">· desactivada en la Agenda</span>}
+          </>
+        ) : (
+          <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300">
+            <Link2Off className="size-3" aria-hidden />
+            Sin vincular a la Agenda{departamento ? ` · ${departamento}` : ""}
           </span>
-        ) : (
-          <span className="block text-xs text-amber-700 dark:text-amber-300">Sin vincular a la Agenda</span>
         )}
-      </td>
-      <td className="px-3 py-2 text-xs">{nombreGrupo(p.grupo) || "—"}</td>
-      <td className="px-3 py-2">
-        <ChipsPuertas permisos={p.permisos} nombrePuerta={nombrePuerta} />
-      </td>
-      <td className="px-3 py-2">
-        {p.cambioPendiente ? (
-          <InsigniaCambio estado={p.cambioPendiente.estado} />
-        ) : p.ultimoError ? (
-          <InsigniaCambio estado="error" />
-        ) : (
-          <span className="text-xs text-muted-foreground">Al día</span>
-        )}
-      </td>
-    </tr>
+      </span>
+    );
+  }
+
+  return (
+    <li className={cn(ITEM, "transition-colors hover:bg-muted/40 md:hover:bg-muted/40 has-[button.fila:focus-visible]:bg-muted/40")}>
+      <div className={GRID}>
+        <div className="flex min-w-0 items-center gap-3">
+          <AvatarPersona nombre={principal} foto={p.contacto?.foto} className={cn(p.contacto && !p.contacto.activo && "grayscale")} />
+          <div className="min-w-0 flex-1 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => onAbrir(p.id)}
+              className="fila block max-w-full truncate text-left text-sm font-semibold outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-2 focus-visible:after:ring-[#04B1AF]/60 md:after:rounded-none"
+            >
+              {principal}
+            </button>
+            <div className="text-xs text-muted-foreground">{detalle}</div>
+          </div>
+        </div>
+        <div className="col-span-2 row-start-2 flex flex-wrap items-center gap-1.5 md:contents">
+          <ChipTarjeta tarjeta={p.tarjeta} />
+          <ChipsPuertas permisos={p.permisos} cambio={p.cambioPendiente} nombrePuerta={nombres.puerta} />
+        </div>
+        <div className="col-start-2 row-start-1 flex items-center gap-2 justify-self-end md:col-start-4">
+          {ultimo && !p.cambioPendiente && !p.ultimoError ? <InsigniaCambio estado={ultimo.estado} /> : <EstadoTarjeta persona={p} />}
+          {botonReintentar("hidden md:inline-flex")}
+        </div>
+        {errorId && puedeReintentar && <div className="col-span-2 row-start-3 md:hidden">{botonReintentar("h-10 w-full rounded-[10px] text-[13px]")}</div>}
+      </div>
+    </li>
   );
 }

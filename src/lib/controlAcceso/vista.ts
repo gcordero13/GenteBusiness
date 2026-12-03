@@ -27,6 +27,8 @@ export interface ContactoVinculado {
   nombre: string;
   departamento: string | null;
   activo: boolean;
+  /** The Agenda photo (contacts.photo_url), shown as the person's avatar. */
+  foto: string | null;
 }
 
 export interface PersonaAcceso {

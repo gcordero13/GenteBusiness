@@ -17,7 +17,7 @@ vi.mock("./actions", () => ({
 
 beforeEach(() => vi.clearAllMocks());
 
-const filas = () => screen.getAllByRole("row").slice(1);
+const filas = () => within(screen.getByRole("list", { name: "Tarjetas" })).getAllByRole("listitem");
 
 // Cold first renders (dialogs, Testing Library) can pass 5 s when the whole suite runs in parallel.
 describe("ControlAccesoWorkspace", { timeout: 15_000 }, () => {
@@ -35,14 +35,14 @@ describe("ControlAccesoWorkspace", { timeout: 15_000 }, () => {
     expect(within(recientes).getByText("CONTRATISTA LIMPIEZA")).toBeInTheDocument();
     // ANA DIAZ is neither pending nor recent: not on the first screen.
     expect(screen.queryByText("ANA DIAZ")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Ver todas/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Ver las \d+ tarjetas/ }));
     expect(filas()).toHaveLength(3);
   });
 
   it("says everything is up to date when nothing waits", () => {
     render(<ControlAccesoWorkspace datos={datosPrueba()} tabInicial="tarjetas" personaInicial={null} />);
     expect(screen.getByText(/Todo al día/)).toBeInTheDocument();
-    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /Requieren atención/ })).not.toBeInTheDocument();
   });
 
   it("lists the cards and searches by card number or name (accents aside)", () => {
@@ -53,7 +53,8 @@ describe("ControlAccesoWorkspace", { timeout: 15_000 }, () => {
 
     fireEvent.change(screen.getByRole("searchbox", { name: "Buscar tarjetas" }), { target: { value: "5512" } });
     expect(filas()).toHaveLength(1);
-    expect(within(filas()[0]).getByText("PEDRO GOMEZ")).toBeInTheDocument();
+    // Linked people show their Agenda name (the N3000 one only when it differs).
+    expect(within(filas()[0]).getByText("Pedro Gómez")).toBeInTheDocument();
 
     fireEvent.change(screen.getByRole("searchbox", { name: "Buscar tarjetas" }), { target: { value: "ana díaz" } });
     expect(filas()).toHaveLength(1);
@@ -72,14 +73,29 @@ describe("ControlAccesoWorkspace", { timeout: 15_000 }, () => {
     expect(within(filas()[0]).getByText("Pendiente")).toBeInTheDocument();
   });
 
+  it("filters the cards from the KPI cards and toggles back to the first screen", () => {
+    render(<ControlAccesoWorkspace datos={datosPrueba()} tabInicial="tarjetas" personaInicial={null} />);
+    const kpi = screen.getByRole("button", { name: /^Sin vincular a la Agenda:/ });
+    fireEvent.click(kpi);
+    expect(kpi).toHaveAttribute("aria-pressed", "true");
+    expect(filas()).toHaveLength(1);
+    expect(within(filas()[0]).getByText("CONTRATISTA LIMPIEZA")).toBeInTheDocument();
+    fireEvent.click(kpi);
+    expect(screen.getByText(/Todo al día/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Tarjetas:/ }));
+    expect(filas()).toHaveLength(3);
+  });
+
   it("warns when the agent isn't answering", () => {
     const { unmount } = render(<ControlAccesoWorkspace datos={datosPrueba()} tabInicial="tarjetas" personaInicial={null} />);
     expect(screen.queryByText(/El agente no responde/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Agente conectado/ })).toBeInTheDocument();
     unmount();
     render(
       <ControlAccesoWorkspace datos={datosPrueba({ agente: { estado: "sin_respuesta", ultimaConexionAt: "2026-12-02T14:00:00Z", version: "1.0.0", ultimoSnapshotAt: null } })} tabInicial="tarjetas" personaInicial={null} />,
     );
     expect(screen.getByText(/El agente no responde/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Sin respuesta/ })).toBeInTheDocument();
   });
 
   it("lists deactivated Agenda people who still have access and withdraws it with a reason", async () => {
@@ -137,7 +153,7 @@ describe("ControlAccesoWorkspace", { timeout: 15_000 }, () => {
     );
     expect(screen.getByText("+ Contabilidad, − RRHH")).toBeInTheDocument();
     expect(screen.getByText(/no se pudo subir a RRHH/)).toBeInTheDocument();
-    expect(within(screen.getByRole("table")).getByText("Aplicado")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Historial de cambios" })).getByText("Aplicado")).toBeInTheDocument();
     expect(screen.getByText("Motivo: Salió")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
     await waitFor(() => expect(reintentarCambio).toHaveBeenCalledWith("h1"));

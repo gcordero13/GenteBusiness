@@ -12,7 +12,7 @@ export function personaPrueba(over: Partial<PersonaAcceso> = {}): PersonaAcceso 
     grupo: "COLABORADORES - TECNOLOGIA",
     vigenteDesde: "2026-01-02",
     vigenteHasta: "2099-12-31",
-    contacto: { id: "c-ana", nombre: "Ana Díaz", departamento: "Tecnología", activo: true },
+    contacto: { id: "c-ana", nombre: "Ana Díaz", departamento: "Tecnología", activo: true, foto: null },
     vinculo: "auto",
     permisos: [
       { puerta_id: 23, franja_id: 1 },
@@ -29,7 +29,7 @@ export function datosPrueba(over: Partial<DatosControlAcceso> = {}): DatosContro
     permisos: { ver: true, agregar: true, editar: true },
     personas: [
       personaPrueba(),
-      personaPrueba({ id: 101, nombre: "PEDRO GOMEZ", tarjeta: 5512345, contacto: { id: "c-pedro", nombre: "Pedro Gómez", departamento: null, activo: false }, vinculo: "manual", permisos: [{ puerta_id: 23, franja_id: 1 }] }),
+      personaPrueba({ id: 101, nombre: "PEDRO GOMEZ", tarjeta: 5512345, contacto: { id: "c-pedro", nombre: "Pedro Gómez", departamento: null, activo: false, foto: null }, vinculo: "manual", permisos: [{ puerta_id: 23, franja_id: 1 }] }),
       personaPrueba({ id: 102, nombre: "CONTRATISTA LIMPIEZA", tarjeta: 9001, contacto: null, vinculo: null, permisos: [] }),
     ],
     nuevas: [],
