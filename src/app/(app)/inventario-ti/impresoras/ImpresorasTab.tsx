@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { sinAcentos } from "@/lib/inventario/lista";
 import { clavesEnCotizacion, conexionImpresora, estadoSuministro, resumenImpresoras, suministrosBajos, type DatosImpresoras, type Impresora } from "@/lib/inventario/impresoras";
 import { agruparPorZona, salidasSinExistencia } from "@/lib/inventario/impresorasStock";
+import { modelosConocidos } from "@/lib/inventario/tonerModelo";
 import type { PropsPestanaCostos } from "../costos/props";
 import { cargarImpresoras } from "./actions";
 import { CotizacionesVista } from "./CotizacionesVista";
@@ -73,6 +74,8 @@ export function ImpresorasTab({
   }, [esperando, recargar]);
 
   const abiertas = useMemo(() => clavesEnCotizacion(datos?.cotizaciones ?? []), [datos]);
+  // The models of the monitored printers, for the consumables registered from a printer.
+  const modelos = useMemo(() => modelosConocidos(datos?.impresoras ?? []), [datos]);
   const bajos = useMemo(() => suministrosBajos(datos?.impresoras ?? [], abiertas), [datos, abiertas]);
   const resumen = useMemo(() => (datos ? resumenImpresoras(datos.impresoras, datos.cotizaciones, ahora ?? 0) : null), [datos, ahora]);
   // Search and zone apply to the monitored printers and to "No monitoreadas".
@@ -336,6 +339,7 @@ export function ImpresorasTab({
           impresora={panel}
           cotizaciones={datos.cotizaciones}
           stock={datos.stock}
+          modelos={modelos}
           cambios={datos.cambios}
           abiertas={abiertas}
           ahora={ahora}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { ArrowRight, Check, PackageCheck, PackageOpen, PackagePlus, PackageX } from "lucide-react";
+import { AlertTriangle, ArrowRight, Check, PackageCheck, PackageOpen, PackagePlus, PackageX, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { mostrarGuardado } from "@/components/Guardado";
@@ -10,13 +10,16 @@ import { MONEDAS, type Moneda } from "@/lib/inventario/costos";
 import { formatoPaginas, type CambioToner, type Impresora, type Suministro, type TonerStock } from "@/lib/inventario/impresoras";
 import { opcionesStock, textoDisponibles } from "@/lib/inventario/impresorasStock";
 import { estadoStock } from "@/lib/inventario/stock";
+import { esTipoCartucho, modeloImpresora, textoCartucho, tonerParaSuministro, type ModeloConocido } from "@/lib/inventario/tonerModelo";
+import { CamposToner, type ValorToner } from "../stock/CamposToner";
 import { fecha } from "../piezas";
 import { crearTonerAlmacen, registrarEntradaFaltante, vincularStock } from "./actions";
 import { BOTON_PRIMARIO, CAMPO, Campo, Muestra, TEAL_TEXTO } from "./piezas";
 
-// Impresoras + almacén (user, 2026-12-03): the warehouse toner linked to each
-// supply, the cartridge changes the agent detected and the exits recorded
-// without stock, with the button that registers the missing entry.
+// Impresoras + almacén (user, 2026-12-03): the warehouse toner of each
+// supply — by the printer's model, or an exception linked to this printer —
+// the cartridge changes the agent detected and the exits recorded without
+// stock, with the button that registers the missing entry.
 
 const CHIP = "inline-flex shrink-0 items-center rounded-full px-1.5 py-px text-[11px] leading-4 font-semibold whitespace-nowrap";
 const TONO_CHIP = {
@@ -34,7 +37,7 @@ export function ChipDisponibles({ item }: { item: Pick<TonerStock, "total" | "mi
 /** The select of warehouse consumables: compatible with the printer first. */
 function SelectStock({
   stock,
-  modelo,
+  impresora,
   valor,
   onCambio,
   etiqueta,
@@ -42,14 +45,15 @@ function SelectStock({
   disabled,
 }: {
   stock: TonerStock[];
-  modelo: string | null;
+  impresora: Pick<Impresora, "modelo" | "modeloReportado"> | null;
   valor: string;
   onCambio: (id: string) => void;
   etiqueta: string;
   vacio: string;
   disabled?: boolean;
 }) {
-  const { compatibles, otros } = opcionesStock(stock, modelo, valor || null);
+  const { compatibles, otros } = opcionesStock(stock, impresora ?? null, valor || null);
+  const modelo = impresora ? (modeloImpresora(impresora)?.etiqueta ?? null) : null;
   const opcion = (i: TonerStock) => (
     <option key={i.id} value={i.id}>
       {i.nombre} ({i.total})
@@ -66,50 +70,85 @@ function SelectStock({
 
 /**
  * Under a supply in the printer's panel: "Tóner en almacén: <item> (N
- * disponibles)", the select to link another item and the shortcut that
- * creates the item in the warehouse and links it.
+ * disponibles)" and where it comes from — the printer's model or an
+ * exception for this printer — or the consumables that collide. Editors get
+ * the select to set an exception, "Usar el del modelo" to clear it and the
+ * shortcut that creates the consumable in the warehouse.
  */
 export function SuministroAlmacen({
   impresora,
   suministro: s,
   stock,
+  modelos = [],
   puedeEditar,
   onCambio,
 }: {
   impresora: Impresora;
   suministro: Suministro;
   stock: TonerStock[];
+  /** The models of the monitored printers (for "Registrar tóner en almacén"). */
+  modelos?: ModeloConocido[];
   puedeEditar: boolean;
   onCambio: () => void;
 }) {
   const [registrar, setRegistrar] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pendiente, iniciar] = useTransition();
-  const vinculado = s.stockItemId ? (stock.find((i) => i.id === s.stockItemId) ?? null) : null;
-  const modelo = impresora.modelo ?? impresora.modeloReportado;
+  const r = tonerParaSuministro(impresora, s, stock);
+  // What the model alone gives: what "Usar el del modelo" goes back to.
+  const delModelo = s.stockItemId ? tonerParaSuministro(impresora, { ...s, stockItemId: null }, stock) : r;
+  const modelo = modeloImpresora(impresora);
+  const cartucho = textoCartucho(s);
 
   function vincular(id: string) {
     setError(null);
     iniciar(async () => {
-      const r = await vincularStock(impresora.activoId, s.indice, id || null);
-      if (r.error) return setError(r.error);
-      mostrarGuardado(id ? "Tóner del almacén vinculado" : "Se quitó el tóner del almacén");
+      const res = await vincularStock(impresora.activoId, s.indice, id || null);
+      if (res.error) return setError(res.error);
+      mostrarGuardado(id ? "Consumible asignado a esta impresora" : delModelo.item ? `Usa el del modelo: ${delModelo.item.nombre}` : "Se quitó el consumible asignado");
       onCambio();
     });
   }
 
   return (
-    <div className="mt-2 rounded-lg border border-dashed bg-muted/30 px-2.5 py-2">
+    <div className={cn("mt-2 rounded-lg border border-dashed px-2.5 py-2", r.ambiguo.length > 0 ? "border-amber-300 bg-amber-50/50 dark:border-amber-800 dark:bg-amber-950/20" : "bg-muted/30")}>
       <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
-        {vinculado ? <PackageCheck className={cn("size-3.5 shrink-0", TEAL_TEXTO)} aria-hidden /> : <PackageOpen className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />}
+        {r.item ? (
+          <PackageCheck className={cn("size-3.5 shrink-0", TEAL_TEXTO)} aria-hidden />
+        ) : r.ambiguo.length > 0 ? (
+          <AlertTriangle className="size-3.5 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />
+        ) : (
+          <PackageOpen className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+        )}
         <span className="text-muted-foreground">Tóner en almacén:</span>
-        {vinculado ? (
+        {r.item ? (
           <>
-            <span className="min-w-0 truncate font-medium">{vinculado.nombre}</span>
-            <ChipDisponibles item={vinculado} />
+            <span className="min-w-0 truncate font-medium">{r.item.nombre}</span>
+            <ChipDisponibles item={r.item} />
+          </>
+        ) : r.ambiguo.length > 0 ? (
+          <span className="font-medium text-amber-800 dark:text-amber-300">varios coinciden</span>
+        ) : (
+          <span className="text-muted-foreground italic">ninguno</span>
+        )}
+      </p>
+      <p className="mt-0.5 pl-5 text-[11px] text-muted-foreground">
+        {r.origen === "modelo" && modelo ? (
+          <>por modelo {modelo.etiqueta}</>
+        ) : r.origen === "impresora" ? (
+          <span className="font-medium text-violet-700 dark:text-violet-300">asignado a esta impresora</span>
+        ) : r.ambiguo.length > 0 ? (
+          <span className="text-amber-800 dark:text-amber-300">
+            {r.ambiguo.map((i) => i.nombre).join(" y ")} son para {modelo?.etiqueta ?? "este modelo"}
+            {cartucho && ` · ${cartucho}`}: no se descuenta de ninguno. Asigna uno a esta impresora o ajusta sus modelos en Consumibles.
+          </span>
+        ) : modelo ? (
+          <>
+            Ningún consumible es para {modelo.etiqueta}
+            {cartucho && ` · ${cartucho}`}.
           </>
         ) : (
-          <span className="text-muted-foreground italic">sin vincular</span>
+          <>Sin modelo: asigna un consumible a esta impresora.</>
         )}
       </p>
       {puedeEditar && (
@@ -117,14 +156,26 @@ export function SuministroAlmacen({
           <span className="min-w-0 flex-1 basis-44">
             <SelectStock
               stock={stock}
-              modelo={modelo}
+              impresora={impresora}
               valor={s.stockItemId ?? ""}
               onCambio={vincular}
               etiqueta={`Tóner en almacén de ${s.nombre}`}
-              vacio={vinculado ? "Quitar el vínculo" : stock.length ? "Vincular un consumible…" : "No hay consumibles en el almacén"}
+              vacio={s.stockItemId ? "Usar el del modelo" : stock.length ? "Asignar otro a esta impresora…" : "No hay consumibles en el almacén"}
               disabled={pendiente}
             />
           </span>
+          {s.stockItemId && (
+            <button
+              type="button"
+              className={cn("inline-flex items-center gap-1 text-xs font-medium hover:underline", TEAL_TEXTO)}
+              onClick={() => vincular("")}
+              disabled={pendiente}
+              title={delModelo.item ? `Volver a ${delModelo.item.nombre}` : "Su modelo no tiene consumible: quedará sin tóner del almacén"}
+            >
+              <RotateCcw className="size-3.5" aria-hidden />
+              Usar el del modelo
+            </button>
+          )}
           <button type="button" className={cn("inline-flex items-center gap-1 text-xs font-medium hover:underline", TEAL_TEXTO)} onClick={() => setRegistrar(true)} disabled={pendiente}>
             <PackagePlus className="size-3.5" aria-hidden />
             Registrar tóner en almacén
@@ -136,25 +187,36 @@ export function SuministroAlmacen({
           {error}
         </p>
       )}
-      {registrar && <RegistrarTonerDialog impresora={impresora} suministro={s} onCerrar={() => setRegistrar(false)} onGuardado={onCambio} />}
+      {registrar && <RegistrarTonerDialog impresora={impresora} suministro={s} modelos={modelos} onCerrar={() => setRegistrar(false)} onGuardado={onCambio} />}
     </div>
   );
 }
 
-/** "+ Registrar tóner en almacén": a consumable for this cartridge, linked to the supply at once. */
+/**
+ * "+ Registrar tóner en almacén": a consumable for this cartridge, for the
+ * printer's model (and its color / type) so every printer of that model
+ * uses it; the server links it to this printer only if the model doesn't
+ * resolve to it.
+ */
 export function RegistrarTonerDialog({
   impresora,
   suministro: s,
+  modelos = [],
   onCerrar,
   onGuardado,
 }: {
   impresora: Impresora;
   suministro: Suministro;
+  /** The models of the monitored printers. */
+  modelos?: ModeloConocido[];
   onCerrar: () => void;
   onGuardado: () => void;
 }) {
-  const modelo = impresora.modelo ?? impresora.modeloReportado ?? "";
-  const [f, setF] = useState({ nombre: s.nombre, modelo: "", compatibleCon: modelo, total: "0", minimo: "1", costo: "", moneda: "DOP" as Moneda });
+  const propio = modeloImpresora(impresora);
+  const [f, setF] = useState({ nombre: s.nombre, modelo: "", total: "0", minimo: "1", costo: "", moneda: "DOP" as Moneda });
+  const [toner, setToner] = useState<ValorToner>({ modelos: propio ? [propio.clave] : [], color: s.color ?? "", tipo: esTipoCartucho(s.tipo) ? s.tipo : "" });
+  // This printer's model is always offered, even without the list.
+  const conocidos = propio && !modelos.some((m) => m.clave === propio.clave) ? [...modelos, { ...propio, impresoras: 1 }] : modelos;
   const [error, setError] = useState<string | null>(null);
   const [pendiente, iniciar] = useTransition();
   const poner = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF((v) => ({ ...v, [k]: e.target.value }));
@@ -172,14 +234,17 @@ export function RegistrarTonerDialog({
       const r = await crearTonerAlmacen(impresora.activoId, s.indice, {
         nombre: f.nombre,
         modelo: f.modelo,
-        compatibleCon: f.compatibleCon,
+        compatibleCon: propio?.etiqueta ?? null,
         total,
         minimo,
         costoUnitario: costo,
         moneda: f.moneda,
+        modelosImpresora: toner.modelos,
+        colorToner: toner.color,
+        tipoSuministro: toner.tipo,
       });
       if (r.error) return setError(r.error);
-      mostrarGuardado("Tóner registrado en el almacén y vinculado");
+      mostrarGuardado(r.origen === "modelo" ? "Tóner registrado: lo usan las impresoras de su modelo" : "Tóner registrado y asignado a esta impresora");
       onGuardado();
       onCerrar();
     });
@@ -191,7 +256,7 @@ export function RegistrarTonerDialog({
         <DialogHeader>
           <DialogTitle>Registrar tóner en almacén</DialogTitle>
           <DialogDescription>
-            Se crea en Consumibles y queda vinculado a {s.nombre} de {impresora.nombre}: cada cambio de cartucho que detecte el agente descuenta 1 unidad.
+            Se crea en Consumibles para {s.nombre}. Lo usan todas las impresoras de los modelos que marques: cada cambio de cartucho que detecte el agente descuenta 1 unidad.
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-3 sm:grid-cols-2">
@@ -200,9 +265,6 @@ export function RegistrarTonerDialog({
           </Campo>
           <Campo etiqueta="Modelo del cartucho">
             <input className={CAMPO} value={f.modelo} onChange={poner("modelo")} placeholder="Ej. CF226A" />
-          </Campo>
-          <Campo etiqueta="Compatible con">
-            <input className={CAMPO} value={f.compatibleCon} onChange={poner("compatibleCon")} placeholder="Modelo de la impresora" />
           </Campo>
           <Campo etiqueta="Unidades en almacén">
             <input className={CAMPO} value={f.total} onChange={poner("total")} type="number" min={0} inputMode="numeric" />
@@ -222,6 +284,7 @@ export function RegistrarTonerDialog({
               ))}
             </select>
           </Campo>
+          <CamposToner conocidos={conocidos} valor={toner} onCambio={setToner} disabled={pendiente} />
         </div>
         {error && (
           <p role="alert" className="text-sm text-red-600">
@@ -233,7 +296,7 @@ export function RegistrarTonerDialog({
             Cancelar
           </Button>
           <Button type="button" className={BOTON_PRIMARIO} onClick={guardar} disabled={pendiente || !f.nombre.trim()}>
-            {pendiente ? "Guardando…" : "Registrar y vincular"}
+            {pendiente ? "Guardando…" : "Registrar"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -299,7 +362,7 @@ export function EntradaFaltante({
       {!cambio.stockItemId && (
         <SelectStock
           stock={stock}
-          modelo={impresora?.modelo ?? impresora?.modeloReportado ?? null}
+          impresora={impresora}
           valor={itemId}
           onCambio={setItemId}
           etiqueta={`Tóner del almacén para ${cambio.suministro}`}

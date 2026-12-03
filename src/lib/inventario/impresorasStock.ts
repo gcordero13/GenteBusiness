@@ -1,5 +1,6 @@
 import { sinAcentos } from "./lista";
 import type { CambioToner, Impresora, Suministro, TipoSuministro, TonerStock, Zona } from "./impresoras";
+import { encajaPorModelo, modeloImpresora, tonerParaSuministro } from "./tonerModelo";
 
 // Impresoras + almacén (user, 2026-12-03): the toner of the warehouse linked
 // to each printer supply, the cartridge change detected from two readings
@@ -97,12 +98,20 @@ export function stockCompatible(item: Pick<TonerStock, "nombre" | "modelo" | "co
 
 /**
  * The items to offer in a supply's select: compatible with the printer's
- * model first, then the rest; only active ones (plus the linked one even if
- * it was deactivated), each group by name.
+ * model first (its "Modelos de impresora compatibles", or the free-text
+ * "compatible con"), then the rest; only active ones (plus the linked one
+ * even if it was deactivated), each group by name. `modelo` is a text or the
+ * printer itself (reported model first).
  */
-export function opcionesStock(stock: TonerStock[], modeloImpresora: string | null | undefined, vinculadoId?: string | null): { compatibles: TonerStock[]; otros: TonerStock[] } {
+export function opcionesStock(
+  stock: TonerStock[],
+  modelo: string | null | undefined | { modelo?: string | null; modeloReportado?: string | null },
+  vinculadoId?: string | null,
+): { compatibles: TonerStock[]; otros: TonerStock[] } {
+  const impresora = typeof modelo === "object" && modelo !== null ? modelo : { modelo: modelo ?? null };
+  const texto = modeloImpresora(impresora)?.etiqueta ?? null;
   const visibles = stock.filter((i) => i.activo || i.id === vinculadoId).sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
-  const compatibles = visibles.filter((i) => stockCompatible(i, modeloImpresora));
+  const compatibles = visibles.filter((i) => encajaPorModelo(i, impresora) || stockCompatible(i, texto) || (!!impresora.modelo && stockCompatible(i, impresora.modelo)));
   const ids = new Set(compatibles.map((i) => i.id));
   return { compatibles, otros: visibles.filter((i) => !ids.has(i.id)) };
 }
@@ -129,11 +138,12 @@ export interface ImpresoraParaStock {
  */
 export function impresorasParaConsumible(
   impresoras: ImpresoraParaStock[],
-  item: Pick<TonerStock, "nombre" | "modelo" | "compatibleCon">,
+  item: Pick<TonerStock, "nombre" | "modelo" | "compatibleCon" | "modelosImpresora">,
 ): { compatibles: ImpresoraParaStock[]; otras: ImpresoraParaStock[] } {
   const ordenadas = [...impresoras].sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
-  // The inventory's model, else the one the printer reports (like the printer's panel).
-  const encaja = (i: ImpresoraParaStock) => stockCompatible(item, i.modelo ?? i.modeloReportado);
+  // Its models (by the reported model), else the free text against the
+  // inventory's model, else the reported one.
+  const encaja = (i: ImpresoraParaStock) => encajaPorModelo(item, i) || stockCompatible(item, i.modelo ?? i.modeloReportado);
   return { compatibles: ordenadas.filter(encaja), otras: ordenadas.filter((i) => !encaja(i)) };
 }
 
@@ -141,6 +151,23 @@ export function impresorasParaConsumible(
 export function vinculoSuministro(s: Pick<Suministro, "stockItemId">, itemId: string): "este" | "otro" | "libre" {
   if (!s.stockItemId) return "libre";
   return s.stockItemId === itemId ? "este" : "otro";
+}
+
+/**
+ * Like vinculoSuministro, counting the consumable the supply uses by its
+ * printer's model too: `otroId` is the one it uses now (if not this one) and
+ * `porModelo` says it comes from the model, not from its own link.
+ */
+export function usoDelSuministro(
+  impresora: Pick<ImpresoraParaStock, "modelo" | "modeloReportado" | "suministros">,
+  s: Suministro,
+  itemId: string,
+  items: TonerStock[],
+): { vinculo: "este" | "otro" | "libre"; otroId: string | null; porModelo: boolean } {
+  const r = tonerParaSuministro(impresora, s, items);
+  if (!r.itemId) return { vinculo: "libre", otroId: null, porModelo: false };
+  const este = r.itemId === itemId;
+  return { vinculo: este ? "este" : "otro", otroId: este ? null : r.itemId, porModelo: r.origen === "modelo" };
 }
 
 /** "3 disponibles" / "1 disponible" / "Sin existencia". */

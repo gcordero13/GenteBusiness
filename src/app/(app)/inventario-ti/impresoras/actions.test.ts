@@ -508,6 +508,59 @@ describe("toner in the warehouse", () => {
     expect(fake.db.inv_impresora_suministros[0].stock_item_id).toBe("s1");
   });
 
+  describe("by printer model", () => {
+    const negro430 = { id: "s4", tipo: "consumible", nombre: "Tóner negro IM 430", modelo: null, compatible_con: null, total: 2, minimo: 1, activo: true, modelos_impresora: ["RICOH IM 430"], color_toner: "negro", tipo_suministro: "toner" };
+
+    it("loads each consumable's printer models, color and type (empty before the migration)", async () => {
+      fake.db.inv_stock_items.push(negro430);
+      const d = (await cargarImpresoras())!;
+      expect(d.stock.find((i) => i.id === "s4")).toMatchObject({ modelosImpresora: ["RICOH IM 430"], colorToner: "negro", tipoSuministro: "toner" });
+      expect(d.stock.find((i) => i.id === "s1")).toMatchObject({ modelosImpresora: [], colorToner: null, tipoSuministro: null });
+    });
+
+    it("creates the consumable for the printer's model: the supply uses it by model, without a link of its own", async () => {
+      fake.db.inv_impresora_suministros[0].stock_item_id = "s1";
+      const r = await crearTonerAlmacen("a1", 1, { nombre: "Tóner negro IM 430", total: 2, minimo: 1, modelosImpresora: ["Ricoh IM 430"], colorToner: "negro", tipoSuministro: "toner" });
+      expect(r).toEqual({ id: expect.any(String), origen: "modelo" });
+      expect(fake.db.inv_stock_items.find((i) => i.id === r.id)).toMatchObject({ modelos_impresora: ["RICOH IM 430"], color_toner: "negro", tipo_suministro: "toner" });
+      // The exception it had is gone: the model's consumable is this one now.
+      expect(fake.db.inv_impresora_suministros[0].stock_item_id).toBeNull();
+    });
+
+    it("creates it as an exception when the model doesn't resolve to it", async () => {
+      // Another active black IM 430 already: two candidates, so this printer keeps its own link.
+      fake.db.inv_stock_items.push(negro430);
+      const r = await crearTonerAlmacen("a1", 1, { nombre: "Genérico IM 430", total: 0, minimo: 1, modelosImpresora: ["RICOH IM 430"], colorToner: "negro", tipoSuministro: "toner" });
+      expect(r.origen).toBe("impresora");
+      expect(fake.db.inv_impresora_suministros[0].stock_item_id).toBe(r.id);
+      // Without models it is always an exception.
+      const r2 = await crearTonerAlmacen("a1", 1, { nombre: "Otro", total: 0, minimo: 1 });
+      expect(r2.origen).toBe("impresora");
+      expect(fake.db.inv_stock_items.find((i) => i.id === r2.id)?.modelos_impresora).toBeUndefined();
+    });
+
+    it("validates the color, the type and the models", async () => {
+      const malo = (o: object) => crearTonerAlmacen("a1", 1, { nombre: "X", total: 0, minimo: 0, ...o });
+      expect((await malo({ colorToner: "verde" })).error).toMatch(/Color no válido/);
+      expect((await malo({ tipoSuministro: "residuos" })).error).toMatch(/Tipo de suministro no válido/);
+      expect((await malo({ modelosImpresora: Array.from({ length: 21 }, (_, n) => `M${n}`) })).error).toMatch(/como máximo 20/);
+      expect(fake.db.inv_stock_items).toHaveLength(3);
+    });
+
+    it("'Usar el del modelo' removes the printer's exception", async () => {
+      fake.db.inv_impresora_suministros[0].stock_item_id = "s1";
+      expect((await vincularStock("a1", 1, null)).error).toBeUndefined();
+      expect(fake.db.inv_impresora_suministros[0].stock_item_id).toBeNull();
+    });
+
+    it("the missing entry of an unlinked exit doesn't add an exception when the model already uses that item", async () => {
+      fake.db.inv_stock_items.push(negro430);
+      expect((await registrarEntradaFaltante("cam-2", "s4")).error).toBeUndefined();
+      expect(fake.db.inv_impresora_cambios[1]).toMatchObject({ stock_item_id: "s4" });
+      expect(fake.db.inv_impresora_suministros[0].stock_item_id).toBeUndefined();
+    });
+  });
+
   it("releases the change when the entry can't be written", async () => {
     fake.fallar("inv_stock_movimientos", "insert");
     expect((await registrarEntradaFaltante("cam-1")).error).toMatch(/No se pudo/);

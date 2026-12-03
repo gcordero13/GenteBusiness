@@ -6,7 +6,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { mostrarGuardado } from "@/components/Guardado";
 import { MONEDAS, type Moneda } from "@/lib/inventario/costos";
 import { TIPOS_STOCK, type ItemStock, type TipoStock } from "@/lib/inventario/stock";
+import { claveModelo, colorDeTexto, sugerirModelos, tipoDeTexto, type ModeloConocido } from "@/lib/inventario/tonerModelo";
 import { borrarItem, guardarItem } from "./actions";
+import { CamposToner, type ValorToner } from "./CamposToner";
 
 const CAMPO = "h-9 w-full rounded-lg border border-input bg-background px-2.5 text-sm";
 
@@ -33,11 +35,17 @@ function Campo({ etiqueta, children, ancho }: { etiqueta: string; children: Reac
 // New accessory / consumable or edit one. The stock itself isn't edited here
 // once created: it moves through Entrada, Salida, Asignar or an Ajuste so the
 // history always explains the number.
+//
+// Consumables (tóner por modelo, 2026-12-03) also say which printer models
+// they fit, their color and type; a hand-typed "Compatible con" suggests the
+// model the monitored printers report.
 export function StockItemDialog({
   tipo,
   item,
   ubicaciones,
   puedeBorrar,
+  modelos = [],
+  destacarModelos,
   onCerrar,
   onGuardado,
 }: {
@@ -45,6 +53,10 @@ export function StockItemDialog({
   item: ItemStock | null;
   ubicaciones: { id: string; nombre: string }[];
   puedeBorrar: boolean;
+  /** Consumables: the models of the monitored printers. */
+  modelos?: ModeloConocido[];
+  /** Opened from "No coincide con ninguna impresora": the models stand out. */
+  destacarModelos?: boolean;
   onCerrar: () => void;
   onGuardado: () => void;
 }) {
@@ -63,8 +75,21 @@ export function StockItemDialog({
     notas: item?.notas ?? "",
     activo: item?.activo ?? true,
   });
+  // A saved consumable without color or type takes the one its name or category says (shown, saved only with Guardar).
+  const [toner, setToner] = useState<ValorToner>(() => ({
+    modelos: item?.modelosImpresora ?? [],
+    color: item?.colorToner ?? (item ? (colorDeTexto(item.nombre) ?? "") : ""),
+    tipo: item?.tipoSuministro ?? (item ? (tipoDeTexto(`${item.categoria ?? ""} ${item.nombre}`) ?? "") : ""),
+  }));
   const [error, setError] = useState<string | null>(null);
   const [pendiente, iniciar] = useTransition();
+  const esConsumible = tipo === "consumible";
+  // While none of its models is a monitored printer's: what "Compatible con" (else the name) probably means.
+  const conocidas = new Set(modelos.map((m) => m.clave));
+  const sinCoincidir = !toner.modelos.some((m) => conocidas.has(claveModelo(m)));
+  const sugerencia = sinCoincidir
+    ? [f.compatibleCon, f.nombre].map((texto) => ({ texto, modelos: sugerirModelos(texto, modelos) })).find((x) => x.modelos.length > 0)
+    : undefined;
   const poner = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setF((v) => ({ ...v, [k]: e.target.value }));
   const t = TIPOS_STOCK[tipo];
@@ -79,7 +104,15 @@ export function StockItemDialog({
     if (!Number.isInteger(minimo) || minimo < 0) return setError("El mínimo debe ser un número entero.");
     if (costo !== null && (!Number.isFinite(costo) || costo < 0)) return setError("El costo unitario no es válido.");
     iniciar(async () => {
-      const r = await guardarItem({ id: item?.id, tipo, ...f, total, minimo, costoUnitario: costo });
+      const r = await guardarItem({
+        id: item?.id,
+        tipo,
+        ...f,
+        total,
+        minimo,
+        costoUnitario: costo,
+        ...(esConsumible ? { modelosImpresora: toner.modelos, colorToner: toner.color, tipoSuministro: toner.tipo } : {}),
+      });
       if (r.error) return setError(r.error);
       mostrarGuardado(item ? `${t.singular} actualizado` : `${t.singular} creado`);
       onGuardado();
@@ -128,6 +161,17 @@ export function StockItemDialog({
           <Campo etiqueta="Compatible con">
             <input className={CAMPO} value={f.compatibleCon} onChange={poner("compatibleCon")} placeholder={ej.compatible || "Opcional"} />
           </Campo>
+          {esConsumible && (
+            <CamposToner
+              conocidos={modelos}
+              valor={toner}
+              onCambio={setToner}
+              sugerencias={sugerencia?.modelos}
+              origenSugerencia={sugerencia?.texto}
+              destacar={destacarModelos}
+              disabled={pendiente}
+            />
+          )}
           {!item && (
             <Campo etiqueta={tipo === "accesorio" ? "Cantidad total (incluye las asignadas)" : "Cantidad disponible"}>
               <input className={CAMPO} value={f.total} onChange={poner("total")} inputMode="numeric" placeholder="0" />

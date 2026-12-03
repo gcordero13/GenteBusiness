@@ -148,6 +148,12 @@ export interface TonerStock {
   total: number;
   minimo: number;
   activo: boolean;
+  /** Printer model keys it fits (claveModelo): every printer of those models uses it (migration 20261203120000). */
+  modelosImpresora?: string[];
+  /** The colorant it is (null: says none, e.g. a mono toner). */
+  colorToner?: ColorSuministro | null;
+  /** Toner, ink or drum (null: not said). */
+  tipoSuministro?: "toner" | "tinta" | "tambor" | null;
 }
 
 /** A cartridge change detected from the readings (inv_impresora_cambios). */

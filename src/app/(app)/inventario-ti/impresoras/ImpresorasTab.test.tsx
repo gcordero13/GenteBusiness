@@ -186,29 +186,73 @@ describe("ImpresorasTab · toner in the warehouse", () => {
     await waitFor(() => expect(acciones.cargarImpresoras).toHaveBeenCalledTimes(2));
   });
 
-  it("registers a toner in the warehouse from a supply and links it", async () => {
-    acciones.crearTonerAlmacen.mockResolvedValue({ id: "stk-9" });
+  it("registers a toner in the warehouse for the printer's model, color and type", async () => {
+    acciones.crearTonerAlmacen.mockResolvedValue({ id: "stk-9", origen: "modelo" });
     pintar();
     const panel = await abrirPanel();
-    fireEvent.click(within(panel).getAllByRole("button", { name: "Registrar tóner en almacén" })[2]);
+    fireEvent.click(within(panel).getAllByRole("button", { name: "Registrar tóner en almacén" })[3]);
     const dialogo = await screen.findByRole("dialog", { name: "Registrar tóner en almacén" });
-    expect(within(dialogo).getByDisplayValue("Magenta Toner")).toBeInTheDocument();
-    expect(within(dialogo).getByDisplayValue("RICOH IM C300")).toBeInTheDocument();
+    expect(within(dialogo).getByDisplayValue("Yellow Toner")).toBeInTheDocument();
+    // The models of the monitored printers, this one's checked; color and type from the supply.
+    const modelos = within(dialogo).getByRole("group", { name: "Modelos de impresora compatibles" });
+    expect(within(modelos).getAllByRole("checkbox").map((c) => c.closest("label")?.textContent)).toEqual([
+      "EPSON WF-C8190 Series1 impresora",
+      "RICOH IM 4302 impresoras",
+      "RICOH IM C3001 impresora",
+      "Samsung M2020 Series1 impresora",
+    ]);
+    expect(within(modelos).getByRole("checkbox", { name: /RICOH IM C300/ })).toBeChecked();
+    expect(within(dialogo).getByRole("combobox", { name: "Color" })).toHaveValue("amarillo");
+    expect(within(dialogo).getByRole("combobox", { name: "Tipo" })).toHaveValue("toner");
     fireEvent.change(within(dialogo).getByPlaceholderText("Ej. CF226A"), { target: { value: "842382" } });
     fireEvent.change(within(dialogo).getByRole("spinbutton", { name: "Unidades en almacén" }), { target: { value: "2" } });
     fireEvent.change(within(dialogo).getByPlaceholderText("Opcional"), { target: { value: "5,200" } });
-    fireEvent.click(within(dialogo).getByRole("button", { name: "Registrar y vincular" }));
+    fireEvent.click(within(dialogo).getByRole("button", { name: "Registrar" }));
     await waitFor(() =>
-      expect(acciones.crearTonerAlmacen).toHaveBeenCalledWith("imp-1", 3, {
-        nombre: "Magenta Toner",
+      expect(acciones.crearTonerAlmacen).toHaveBeenCalledWith("imp-1", 4, {
+        nombre: "Yellow Toner",
         modelo: "842382",
         compatibleCon: "RICOH IM C300",
         total: 2,
         minimo: 1,
         costoUnitario: 5200,
         moneda: "DOP",
+        modelosImpresora: ["RICOH IM C300"],
+        colorToner: "amarillo",
+        tipoSuministro: "toner",
       }),
     );
+  });
+
+  it("says where each cartridge's toner comes from: the model, an exception, or none", async () => {
+    acciones.vincularStock.mockResolvedValue({});
+    const { unmount } = pintar();
+    const panel = await abrirPanel();
+    const negro = within(panel).getByRole("combobox", { name: "Tóner en almacén de Black Toner" }).closest("div.border-dashed") as HTMLElement;
+    expect(within(negro).getByText("Tóner negro RICOH IM C300")).toBeInTheDocument();
+    expect(within(negro).getByText("por modelo RICOH IM C300")).toBeInTheDocument();
+    expect(within(negro).getByText("3 disponibles")).toBeInTheDocument();
+    expect(within(negro).queryByRole("button", { name: "Usar el del modelo" })).toBeNull();
+    const amarillo = within(panel).getByRole("combobox", { name: "Tóner en almacén de Yellow Toner" }).closest("div.border-dashed") as HTMLElement;
+    expect(within(amarillo).getByText("Ningún consumible es para RICOH IM C300 · Amarillo.")).toBeInTheDocument();
+
+    // RRHH's IM 430 has its own link: "Usar el del modelo" removes it.
+    unmount();
+    pintar();
+    const rrhh = await abrirPanel("RICOH IM 430 RRHH");
+    expect(within(rrhh).getByText("asignado a esta impresora")).toBeInTheDocument();
+    fireEvent.click(within(rrhh).getByRole("button", { name: "Usar el del modelo" }));
+    await waitFor(() => expect(acciones.vincularStock).toHaveBeenCalledWith("imp-2", 1, null));
+  });
+
+  it("names the consumables that collide for the same model and color", async () => {
+    const d = datosPrueba();
+    d.stock.push({ id: "stk-gen", nombre: "Tóner negro genérico C300", modelo: null, compatibleCon: null, total: 6, minimo: 1, activo: true, modelosImpresora: ["RICOH IM C300"], colorToner: "negro", tipoSuministro: "toner" });
+    acciones.cargarImpresoras.mockResolvedValue(d);
+    pintar();
+    const panel = await abrirPanel();
+    expect(within(panel).getByText("varios coinciden")).toBeInTheDocument();
+    expect(within(panel).getByText(/Tóner negro genérico C300 y Tóner negro RICOH IM C300 son para RICOH IM C300 · Negro: no se descuenta de ninguno/)).toBeInTheDocument();
   });
 
   it("lists the printer's cartridge changes with pages yielded and the warehouse exit", async () => {

@@ -15,7 +15,10 @@ import {
   type TipoStock,
 } from "@/lib/inventario/stock";
 import type { PermisosInventario } from "@/lib/inventario/tipos";
-import { usosDeStock } from "@/lib/inventario/impresorasServidor";
+import { leerImpresoras, usosDeStock } from "@/lib/inventario/impresorasServidor";
+import { COLORES_SUMINISTRO, type ColorSuministro } from "@/lib/inventario/impresoras";
+import { suministroConStock } from "@/lib/inventario/impresorasStock";
+import { columnasToner, esTipoCartucho, normalizarModelos, type CamposToner, type ImpresoraConSuministros } from "@/lib/inventario/tonerModelo";
 
 // Accesorios y Consumibles (user, 2026-12-01). Reading needs "Ver"; moving
 // stock (entradas, salidas, assigning and returning accessories) and editing
@@ -72,9 +75,14 @@ interface ItemRow {
   proveedor: string | null;
   notas: string | null;
   activo: boolean;
+  /** Missing before migration 20261203120000. */
+  modelos_impresora?: string[] | null;
+  color_toner?: string | null;
+  tipo_suministro?: string | null;
 }
 
-const SELECT_ITEM = "id, tipo, nombre, categoria, modelo, compatible_con, unidad, total, minimo, costo_unitario, moneda, ubicacion_id, proveedor, notas, activo";
+// "*": the printer-model columns only exist after migration 20261203120000.
+const SELECT_ITEM = "*";
 
 function aItem(r: ItemRow): ItemStock {
   return {
@@ -93,7 +101,20 @@ function aItem(r: ItemRow): ItemStock {
     proveedor: r.proveedor,
     notas: r.notas,
     activo: r.activo,
+    modelosImpresora: normalizarModelos(r.modelos_impresora ?? []),
+    colorToner: COLORES_SUMINISTRO.includes(r.color_toner as ColorSuministro) ? (r.color_toner as ColorSuministro) : null,
+    tipoSuministro: esTipoCartucho(r.tipo_suministro) ? r.tipo_suministro : null,
   };
+}
+
+/** The monitored printers and their cartridges, to tell which consumable each one uses by model. */
+async function impresorasMonitoreadas(admin: Admin): Promise<ImpresoraConSuministros[]> {
+  try {
+    const impresoras = await leerImpresoras(admin, { soloActivas: true });
+    return impresoras.map((i) => ({ activoId: i.activoId, nombre: i.nombre, modelo: i.modelo, modeloReportado: i.modeloReportado, suministros: i.suministros.filter(suministroConStock) }));
+  } catch {
+    return [];
+  }
 }
 
 type PersonaJoin = { first_name: string | null; last_name: string | null } | null;
@@ -209,8 +230,9 @@ export async function cargarStock(tipo: TipoStock): Promise<DatosStock | null> {
       sinExistencia: Boolean(m.sin_existencia),
     }));
   }
-  // Toner: which printers use each item (Impresoras, 2026-12-03).
-  const usos = tipo === "consumible" ? await usosDeStock(admin, ids) : [];
+  // Toner: which printers use each item — their own links (Impresoras,
+  // 2026-12-03) and the monitored printers, resolved by model on the screen.
+  const [usos, impresoras] = tipo === "consumible" ? await Promise.all([usosDeStock(admin, ids), impresorasMonitoreadas(admin)]) : [[], []];
 
   return {
     permisos,
@@ -220,6 +242,7 @@ export async function cargarStock(tipo: TipoStock): Promise<DatosStock | null> {
     ubicaciones: (ubis ?? []) as { id: string; nombre: string }[],
     tasaUsd: aj ? Number(aj.tasa_usd) : TASA_POR_DEFECTO,
     usos,
+    impresoras,
   };
 }
 
@@ -241,9 +264,14 @@ export interface ItemStockInput {
   proveedor: string;
   notas: string;
   activo: boolean;
+  /** Consumables: the printer models it fits (stored normalized), its color and type. Omitted = unchanged. */
+  modelosImpresora?: CamposToner["modelosImpresora"];
+  colorToner?: CamposToner["colorToner"];
+  tipoSuministro?: CamposToner["tipoSuministro"];
 }
 
 const texto = (s: string) => s.trim() || null;
+
 
 export async function guardarItem(input: ItemStockInput): Promise<Resultado & { id?: string }> {
   const { user, permisos } = await sesion();
@@ -256,7 +284,12 @@ export async function guardarItem(input: ItemStockInput): Promise<Resultado & { 
   if (!Number.isInteger(input.minimo) || input.minimo < 0) return { error: "El mínimo debe ser un número entero mayor o igual a 0." };
   if (input.costoUnitario !== null && (!Number.isFinite(input.costoUnitario) || input.costoUnitario < 0)) return { error: "El costo unitario no es válido." };
 
+  // The printer fields only belong to consumables.
+  const toner = input.tipo === "consumible" ? columnasToner(input) : { fila: {} };
+  if ("error" in toner) return { error: toner.error };
+
   const fila = {
+    ...toner.fila,
     nombre,
     categoria: texto(input.categoria),
     modelo: texto(input.modelo),

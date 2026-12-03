@@ -45,10 +45,11 @@ export function impresoraPrueba(over: Partial<Impresora> = {}): Impresora {
     contadorPaginas: 45210,
     error: null,
     createdAt: hace(60 * 24 * 30),
+    // The C300 toners come from the warehouse by model (no link of their own).
     suministros: [
-      s(1, "Black Toner", "negro", 62, "toner", "stk-1"),
-      s(2, "Cyan Toner", "cian", 9, "toner", "stk-2"),
-      s(3, "Magenta Toner", "magenta", 96, "toner", "stk-7"),
+      s(1, "Black Toner", "negro", 62),
+      s(2, "Cyan Toner", "cian", 9),
+      s(3, "Magenta Toner", "magenta", 96),
       s(4, "Yellow Toner", "amarillo", 71),
       s(5, "Waste Toner Bottle", null, null, "residuos"),
     ],
@@ -64,6 +65,7 @@ export function impresorasPrueba(): Impresora[] {
       etiqueta: "GSB-01102",
       nombre: "RICOH IM 430 RRHH",
       modelo: "RICOH IM 430",
+      modeloReportado: "RICOH IM 430",
       ip: "192.168.30.75",
       ubicacionId: "z-rrhh",
       ubicacion: "Recursos Humanos",
@@ -77,7 +79,8 @@ export function impresorasPrueba(): Impresora[] {
       activoId: "imp-3",
       etiqueta: "GSB-01103",
       nombre: "KEXFORD RICOH IM 430",
-      modelo: "RICOH IM 430",
+      modelo: "RICO 430",
+      modeloReportado: "RICOH IM 430",
       empresa: "Kexford",
       ip: "192.168.30.192",
       ubicacionId: null,
@@ -94,6 +97,7 @@ export function impresorasPrueba(): Impresora[] {
       etiqueta: "GSB-01104",
       nombre: "EPSON EM-C8100",
       modelo: "EPSON WorkForce Enterprise EM-C8100",
+      modeloReportado: "EPSON WF-C8190 Series",
       fabricante: "Epson",
       ip: "192.168.30.60",
       ubicacionId: "z-ofi",
@@ -110,6 +114,7 @@ export function impresorasPrueba(): Impresora[] {
       etiqueta: "GSB-01105",
       nombre: "Samsung M2020",
       modelo: "Samsung Xpress M2020",
+      modeloReportado: "Samsung M2020 Series",
       fabricante: "Samsung",
       ip: "192.168.31.66",
       ubicacionId: "z-alm",
@@ -135,6 +140,7 @@ export function inactivasPrueba(): Impresora[] {
       etiqueta: "GSB-01109",
       nombre: "HP LaserJet M404 Contabilidad",
       modelo: "HP LaserJet Pro M404dn",
+      modeloReportado: "HP LaserJet Pro M404dn",
       fabricante: "HP",
       ip: "192.168.30.88",
       ubicacionId: "z-cont",
@@ -151,6 +157,7 @@ export function inactivasPrueba(): Impresora[] {
       etiqueta: "GSB-01110",
       nombre: "Brother HL-L2350 Recepción",
       modelo: "Brother HL-L2350DW",
+      modeloReportado: "Brother HL-L2350DW series",
       fabricante: "Brother",
       ip: "192.168.31.20",
       ubicacionId: null,
@@ -165,16 +172,17 @@ export function inactivasPrueba(): Impresora[] {
   ];
 }
 
-/** Warehouse consumables (Consumibles tab). */
+/** Warehouse consumables (Consumibles tab), with the printer models they fit. */
 export function stockPrueba(): TonerStock[] {
+  const t = (o: TonerStock): TonerStock => o;
   return [
-    { id: "stk-1", nombre: "Tóner negro RICOH IM C300", modelo: "842381", compatibleCon: "RICOH IM C300", total: 3, minimo: 2, activo: true },
-    { id: "stk-2", nombre: "Tóner cian RICOH IM C300", modelo: "842384", compatibleCon: "RICOH IM C300", total: 2, minimo: 1, activo: true },
-    { id: "stk-7", nombre: "Tóner magenta RICOH IM C300", modelo: "842383", compatibleCon: "RICOH IM C300", total: 0, minimo: 1, activo: true },
-    { id: "stk-3", nombre: "Print Cartridge IM 430", modelo: "418127", compatibleCon: "RICOH IM 430", total: 1, minimo: 2, activo: true },
-    { id: "stk-4", nombre: "Tóner Samsung MLT-D111S", modelo: "MLT-D111S", compatibleCon: "Samsung Xpress M2020", total: 2, minimo: 1, activo: true },
-    { id: "stk-5", nombre: "Tinta cian Epson T05A2", modelo: "T05A2", compatibleCon: "EPSON WorkForce Enterprise EM-C8100", total: 2, minimo: 1, activo: true },
-    { id: "stk-6", nombre: "Papel térmico 80 mm", modelo: null, compatibleCon: null, total: 20, minimo: 5, activo: true },
+    t({ id: "stk-1", nombre: "Tóner negro RICOH IM C300", modelo: "842381", compatibleCon: "RICOH IM C300", total: 3, minimo: 2, activo: true, modelosImpresora: ["RICOH IM C300"], colorToner: "negro", tipoSuministro: "toner" }),
+    t({ id: "stk-2", nombre: "Tóner cian RICOH IM C300", modelo: "842384", compatibleCon: "RICOH IM C300", total: 2, minimo: 1, activo: true, modelosImpresora: ["RICOH IM C300"], colorToner: "cian", tipoSuministro: "toner" }),
+    t({ id: "stk-7", nombre: "Tóner magenta RICOH IM C300", modelo: "842383", compatibleCon: "RICOH IM C300", total: 0, minimo: 1, activo: true, modelosImpresora: ["RICOH IM C300"], colorToner: "magenta", tipoSuministro: "toner" }),
+    t({ id: "stk-3", nombre: "Print Cartridge IM 430", modelo: "418127", compatibleCon: "RICOH IM 430", total: 1, minimo: 2, activo: true, modelosImpresora: ["RICOH IM 430"], colorToner: "negro", tipoSuministro: "toner" }),
+    t({ id: "stk-4", nombre: "Tóner Samsung MLT-D111S", modelo: "MLT-D111S", compatibleCon: "Samsung Xpress M2020", total: 2, minimo: 1, activo: true, modelosImpresora: [], colorToner: null, tipoSuministro: null }),
+    t({ id: "stk-5", nombre: "Tinta cian Epson T05A2", modelo: "T05A2", compatibleCon: "EPSON WorkForce Enterprise EM-C8100", total: 2, minimo: 1, activo: true, modelosImpresora: ["EPSON WF C8190 SERIES"], colorToner: "cian", tipoSuministro: "tinta" }),
+    t({ id: "stk-6", nombre: "Papel térmico 80 mm", modelo: null, compatibleCon: null, total: 20, minimo: 5, activo: true }),
   ];
 }
 

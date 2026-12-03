@@ -18,10 +18,12 @@ import {
   type DatosImpresoras,
   type EstadoCotizacion,
   type ItemCotizacion,
+  type ColorSuministro,
   type MonedaCotizacion,
   type TipoSuministro,
 } from "@/lib/inventario/impresoras";
-import { DETALLE_SIN_MONITOREO, leerCotizacionesAbiertas, leerImpresoras, type Admin } from "@/lib/inventario/impresorasServidor";
+import { DETALLE_SIN_MONITOREO, leerCotizacionesAbiertas, leerImpresoras, leerStockToner, type Admin } from "@/lib/inventario/impresorasServidor";
+import { columnasToner, tonerParaSuministro, type CamposToner, type OrigenToner } from "@/lib/inventario/tonerModelo";
 import { detalleCambioToner, suministroConStock, type ImpresoraParaStock } from "@/lib/inventario/impresorasStock";
 import type { Moneda } from "@/lib/inventario/costos";
 import { sendCotizacionEmail } from "@/lib/sendInventarioEmail";
@@ -494,7 +496,27 @@ export async function cambiarEstadoCotizacion(
 
 async function leerSuministro(admin: Admin, activoId: string, indice: number) {
   const { data } = await admin.from("inv_impresora_suministros").select("*").eq("activo_id", activoId).eq("indice", indice).maybeSingle();
-  return data as { activo_id: string; indice: number; nombre: string; tipo: TipoSuministro; stock_item_id?: string | null } | null;
+  return data as { activo_id: string; indice: number; nombre: string; tipo: TipoSuministro; color?: ColorSuministro | null; stock_item_id?: string | null } | null;
+}
+
+/**
+ * The consumable a printer supply would use by model alone (its own link
+ * ignored): its reported model, else the inventory's, against every
+ * consumable's "Modelos de impresora compatibles". null: none or several.
+ */
+async function itemDelModelo(admin: Admin, activoId: string, s: { tipo: TipoSuministro; color?: ColorSuministro | null }): Promise<string | null> {
+  const [{ data: impresora }, { data: activo }, { data: suministros }, stock] = await Promise.all([
+    admin.from("inv_impresoras").select("activo_id, modelo_reportado").eq("activo_id", activoId).maybeSingle(),
+    admin.from("inv_activos").select("id, modelo").eq("id", activoId).maybeSingle(),
+    admin.from("inv_impresora_suministros").select("indice, tipo").eq("activo_id", activoId),
+    leerStockToner(admin),
+  ]);
+  const conModelo = {
+    modelo: (activo as { modelo?: string | null } | null)?.modelo ?? null,
+    modeloReportado: (impresora as { modelo_reportado?: string | null } | null)?.modelo_reportado ?? null,
+    suministros: (suministros ?? []) as { tipo: TipoSuministro }[],
+  };
+  return tonerParaSuministro(conModelo, { tipo: s.tipo, color: s.color ?? null, stockItemId: null }, stock).itemId;
 }
 
 async function leerConsumible(admin: Admin, id: string) {
@@ -502,7 +524,11 @@ async function leerConsumible(admin: Admin, id: string) {
   return data as { id: string; tipo: string; nombre: string; activo: boolean; total: number } | null;
 }
 
-/** Links a printer supply to a warehouse consumable (null unlinks it). */
+/**
+ * Links a printer supply to a warehouse consumable: an exception to the
+ * consumable of its model. null removes the exception ("Usar el del
+ * modelo"), so the supply uses its model's consumable again, if any.
+ */
 export async function vincularStock(activoId: string, indice: number, stockItemId: string | null): Promise<Resultado> {
   const { user, permisos } = await sesionImpresoras();
   if (!user || !permisos.editar) return { error: SIN_PERMISO };
@@ -526,10 +552,10 @@ export async function vincularStock(activoId: string, indice: number, stockItemI
   return {};
 }
 
-export interface TonerAlmacenInput {
+export interface TonerAlmacenInput extends CamposToner {
   nombre: string;
   modelo?: string | null;
-  /** Usually the printer's model. */
+  /** Free text, kept for reference (the models decide which printers use it). */
   compatibleCon?: string | null;
   total: number;
   minimo: number;
@@ -539,8 +565,14 @@ export interface TonerAlmacenInput {
 
 const CATEGORIA_STOCK: Record<TipoSuministro, string> = { toner: "Tóner", tinta: "Tinta", tambor: "Tambor", residuos: "Otros", otro: "Otros" };
 
-/** "+ Registrar tóner en almacén": creates the consumable (its initial units as an entrada) and links the supply to it. */
-export async function crearTonerAlmacen(activoId: string, indice: number, input: TonerAlmacenInput): Promise<Resultado & { id?: string }> {
+/**
+ * "+ Registrar tóner en almacén": creates the consumable (its initial units
+ * as an entrada) with the printer models it fits, its color and type. When
+ * the supply's model then resolves to it, every printer of that model uses
+ * it and the supply keeps no link of its own (origen "modelo"); otherwise
+ * the supply is linked to it as an exception (origen "impresora").
+ */
+export async function crearTonerAlmacen(activoId: string, indice: number, input: TonerAlmacenInput): Promise<Resultado & { id?: string; origen?: OrigenToner }> {
   const { user, permisos } = await sesionImpresoras();
   if (!user || !permisos.editar) return { error: SIN_PERMISO };
   const nombre = limpio(input.nombre);
@@ -551,6 +583,8 @@ export async function crearTonerAlmacen(activoId: string, indice: number, input:
   if (costo !== null && (!Number.isFinite(costo) || costo < 0)) return { error: "El costo unitario no es válido." };
   const moneda = input.moneda ?? "DOP";
   if (moneda !== "DOP" && moneda !== "USD") return { error: "Moneda no válida." };
+  const toner = columnasToner(input);
+  if ("error" in toner) return { error: toner.error };
 
   const admin = createAdminClient();
   const s = await leerSuministro(admin, activoId, indice);
@@ -560,6 +594,7 @@ export async function crearTonerAlmacen(activoId: string, indice: number, input:
   const { data, error } = await admin
     .from("inv_stock_items")
     .insert({
+      ...toner.fila,
       tipo: "consumible",
       nombre,
       categoria: CATEGORIA_STOCK[s.tipo],
@@ -580,10 +615,16 @@ export async function crearTonerAlmacen(activoId: string, indice: number, input:
   if (input.total > 0) {
     await admin.from("inv_stock_movimientos").insert({ item_id: id, tipo: "entrada", cantidad: input.total, detalle: "Existencia inicial", app_user_id: user.id });
   }
-  const { error: errorVinculo } = await admin.from("inv_impresora_suministros").update({ stock_item_id: id }).eq("activo_id", activoId).eq("indice", indice);
+  // By model when its models make it this supply's consumable; else an exception for this printer.
+  const origen: OrigenToner = (await itemDelModelo(admin, activoId, s)) === id ? "modelo" : "impresora";
+  const { error: errorVinculo } = await admin
+    .from("inv_impresora_suministros")
+    .update({ stock_item_id: origen === "modelo" ? null : id })
+    .eq("activo_id", activoId)
+    .eq("indice", indice);
   if (errorVinculo) return { error: "El tóner quedó en el almacén, pero no se pudo vincular. Elígelo en la lista." };
   revalidatePath(RUTA);
-  return { id };
+  return { id, origen };
 }
 
 interface CambioPendienteRow {
@@ -677,10 +718,11 @@ export async function registrarEntradaFaltante(cambioId: string, stockItemId?: s
   cambios.entrada_movimiento_id = (entrada as { id: string }).id;
   await admin.from("inv_impresora_cambios").update(cambios).eq("id", cambio.id);
 
-  // The next change of this supply takes its unit from that item.
+  // The next change of this supply takes its unit from that item: by its
+  // model already, or else as an exception for this printer.
   if (!cambio.stock_item_id) {
     const s = await leerSuministro(admin, cambio.activo_id, cambio.suministro_indice);
-    if (s && !s.stock_item_id) {
+    if (s && !s.stock_item_id && (await itemDelModelo(admin, cambio.activo_id, s)) !== itemId) {
       await admin.from("inv_impresora_suministros").update({ stock_item_id: itemId }).eq("activo_id", cambio.activo_id).eq("indice", cambio.suministro_indice);
     }
   }

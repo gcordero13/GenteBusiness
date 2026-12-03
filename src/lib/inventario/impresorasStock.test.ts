@@ -16,6 +16,7 @@ import {
   stockCompatible,
   suministroConStock,
   textoDisponibles,
+  usoDelSuministro,
   vinculoSuministro,
   type ImpresoraParaStock,
 } from "./impresorasStock";
@@ -114,6 +115,17 @@ describe("warehouse items for a supply", () => {
     expect(r.otros.map((i) => i.id)).toEqual(["a"]);
   });
 
+  it("by printer model: the item's models count, the reported model first", () => {
+    const stock = [
+      item({ id: "c300", nombre: "Tóner negro", compatibleCon: "RICO IM 300", modelosImpresora: ["RICOH IM C300"], colorToner: "negro" }),
+      item({ id: "otro", nombre: "Papel" }),
+    ];
+    const r = opcionesStock(stock, { modelo: "RICO IM 300", modeloReportado: "RICOH IM C300" });
+    expect(r.compatibles.map((i) => i.id)).toEqual(["c300"]);
+    expect(opcionesStock(stock, { modelo: null, modeloReportado: "RICOH IM C300" }).compatibles.map((i) => i.id)).toEqual(["c300"]);
+    expect(opcionesStock(stock, "RICOH IM C2010").compatibles).toEqual([]);
+  });
+
   it("says how many are available", () => {
     expect(textoDisponibles(0)).toBe("Sin existencia");
     expect(textoDisponibles(1)).toBe("1 disponible");
@@ -180,6 +192,22 @@ describe("assigning a consumable to a printer", () => {
     const r = impresorasParaConsumible(impresoras, { nombre: "Papel térmico", modelo: null, compatibleCon: null });
     expect(r.compatibles).toEqual([]);
     expect(r.otras).toHaveLength(4);
+  });
+
+  it("counts the printers of the item's models as compatible", () => {
+    const r = impresorasParaConsumible([...impresoras, imp("i5", "RICOH C300", "RICO IM 300", "RICOH IM C300")], { nombre: "Tóner", modelo: null, compatibleCon: null, modelosImpresora: ["RICOH IM C300"] });
+    expect(r.compatibles.map((i) => i.activoId)).toEqual(["i5"]);
+  });
+
+  it("tells which consumable a supply uses now, by its own link or by its model", () => {
+    const negro = item({ id: "negro", modelosImpresora: ["RICOH IM C300"], colorToner: "negro" });
+    const c300 = { modelo: null, modeloReportado: "RICOH IM C300", suministros: [] };
+    const s = (stockItemId: string | null) => ({ indice: 1, nombre: "Black Toner", tipo: "toner" as const, color: "negro" as const, porcentaje: 20, nivel: 20, capacidad: 100, stockItemId });
+    expect(usoDelSuministro(c300, s(null), "negro", [negro])).toEqual({ vinculo: "este", otroId: null, porModelo: true });
+    expect(usoDelSuministro(c300, s(null), "otro", [negro])).toEqual({ vinculo: "otro", otroId: "negro", porModelo: true });
+    expect(usoDelSuministro(c300, s("otro"), "negro", [negro])).toEqual({ vinculo: "otro", otroId: "otro", porModelo: false });
+    expect(usoDelSuministro(c300, s("negro"), "negro", [negro])).toEqual({ vinculo: "este", otroId: null, porModelo: false });
+    expect(usoDelSuministro({ ...c300, modeloReportado: "HP" }, s(null), "negro", [negro])).toEqual({ vinculo: "libre", otroId: null, porModelo: false });
   });
 
   it("tells whether a supply already uses the item, another one or none", () => {

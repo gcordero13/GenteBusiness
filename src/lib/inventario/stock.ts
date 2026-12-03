@@ -6,6 +6,7 @@
 
 import { aPesos, type Moneda } from "./costos";
 import type { ColorSuministro } from "./impresoras";
+import type { ImpresoraConSuministros } from "./tonerModelo";
 import type { PermisosInventario } from "./tipos";
 
 export type TipoStock = "accesorio" | "consumible";
@@ -30,6 +31,10 @@ export interface ItemStock {
   proveedor: string | null;
   notas: string | null;
   activo: boolean;
+  /** Consumables: printer model keys it fits, its color and type (Impresoras, migration 20261203120000). */
+  modelosImpresora?: string[];
+  colorToner?: ColorSuministro | null;
+  tipoSuministro?: "toner" | "tinta" | "tambor" | null;
 }
 
 /** Units of an accessory currently held by a person (not returned yet). */
@@ -82,6 +87,8 @@ export interface DatosStock {
   tasaUsd: number;
   /** Consumables: the printers whose supplies are linked to each item. */
   usos?: UsoImpresora[];
+  /** Consumables: the monitored printers with their cartridges, to resolve which consumable each uses by model. */
+  impresoras?: ImpresoraConSuministros[];
 }
 
 /** An accessory held by a person, for the Personas drawer. */

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
-import { ArrowDownToLine, ArrowUpFromLine, Pencil, Printer, Scale, UserPlus } from "lucide-react";
+import { AlertTriangle, ArrowDownToLine, ArrowUpFromLine, Pencil, Printer, Scale, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { mostrarGuardado } from "@/components/Guardado";
@@ -9,6 +9,7 @@ import { MONEDAS } from "@/lib/inventario/costos";
 import { sinAcentos } from "@/lib/inventario/lista";
 import { costoReposicion, estadoStock, MOVIMIENTOS, reposicionSugerida, type DatosStock, type ItemStock } from "@/lib/inventario/stock";
 import { formatoRD } from "@/lib/inventario/valor";
+import { avisoConsumible, consumoDelAlmacen, opcionesModelos, textoColorTipo } from "@/lib/inventario/tonerModelo";
 import type { Contacto, PermisosInventario } from "@/lib/inventario/tipos";
 import { cn } from "@/lib/utils";
 import { Avatar, fecha, Insignia, Panel } from "../piezas";
@@ -53,6 +54,7 @@ export function StockPanel({
   onCerrar,
   onCambio,
   onEditar,
+  onElegirModelo,
 }: {
   item: ItemStock;
   datos: DatosStock;
@@ -61,6 +63,8 @@ export function StockPanel({
   onCerrar: () => void;
   onCambio: () => Promise<unknown>;
   onEditar: () => void;
+  /** "Elegir el modelo" of the warning: the edit form with the models standing out. */
+  onElegirModelo?: () => void;
 }) {
   const esAccesorio = item.tipo === "accesorio";
   const tenencias = useMemo(() => datos.asignaciones.filter((a) => a.itemId === item.id), [datos.asignaciones, item.id]);
@@ -69,7 +73,12 @@ export function StockPanel({
   const sugerida = reposicionSugerida(item, asignados);
   const costoSugerida = costoReposicion(item, asignados, datos.tasaUsd);
   const movimientos = datos.movimientos.filter((m) => m.itemId === item.id).slice(0, 20);
-  const usos = (datos.usos ?? []).filter((u) => u.itemId === item.id);
+  // Toner por modelo: the printers of its models plus the exceptions linked to it.
+  const consumo = useMemo(() => (esAccesorio ? null : consumoDelAlmacen(datos)), [datos, esAccesorio]);
+  const usos = consumo?.usos.get(item.id) ?? [];
+  const choques = consumo?.choques.get(item.id) ?? [];
+  const aviso = consumo ? avisoConsumible(item, consumo.conocidos) : null;
+  const modelos = consumo ? opcionesModelos(consumo.conocidos, item.modelosImpresora).filter((m) => (item.modelosImpresora ?? []).includes(m.clave)) : [];
   const ubicacion = datos.ubicaciones.find((u) => u.id === item.ubicacionId)?.nombre;
   // Only people still working here can receive anything.
   const activos = useMemo(() => contactos.filter((c) => c.activo), [contactos]);
@@ -174,6 +183,28 @@ export function StockPanel({
             <Insignia tono={e.tono}>{e.label}</Insignia> Mínimo {item.minimo}
           </p>
         )}
+        {aviso && (
+          <div role="note" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm dark:border-amber-900/60 dark:bg-amber-950/40">
+            <AlertTriangle className="size-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />
+            <span className="min-w-0 flex-1 basis-56">
+              <span className="block font-medium text-amber-900 dark:text-amber-200">
+                {aviso.tipo === "sin_modelo" ? "No coincide con ninguna impresora — elige el modelo" : "Falta el color o el tipo"}
+              </span>
+              <span className="block text-xs text-amber-900/80 dark:text-amber-300/80">
+                {aviso.tipo === "sin_color"
+                  ? "Elige su color (o el tipo, si es monocromático) para saber qué cartucho reemplaza."
+                  : aviso.sugerencias.length > 0
+                    ? `¿Es ${aviso.sugerencias.map((m) => m.etiqueta).join(" o ")}?`
+                    : "Ninguno de sus modelos es el de una impresora monitoreada."}
+              </span>
+            </span>
+            {permisos.editar && (
+              <Button size="sm" variant="outline" className="h-7 border-amber-300 bg-background text-amber-900 hover:bg-amber-100 dark:border-amber-800 dark:text-amber-200" onClick={onElegirModelo ?? onEditar}>
+                {aviso.tipo === "sin_modelo" ? "Elegir el modelo" : "Elegir el color"}
+              </Button>
+            )}
+          </div>
+        )}
         {sugerida > 0 && (
           <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm dark:border-amber-900/60 dark:bg-amber-950/40">
             Reposición sugerida: <strong>{sugerida}</strong> {item.unidad}
@@ -219,6 +250,7 @@ export function StockPanel({
             {accion === "impresora" && (
               <AsignarImpresora
                 item={item}
+                items={datos.items}
                 nombreItem={(id) => datos.items.find((i) => i.id === id)?.nombre}
                 onCancelar={() => setAccion(null)}
                 onAsignado={async () => {
@@ -340,7 +372,7 @@ export function StockPanel({
           </section>
         )}
 
-        <UsosImpresoras item={item} usos={usos} puedeEditar={permisos.editar} onCambio={onCambio} />
+        <UsosImpresoras item={item} usos={usos} choques={choques} puedeEditar={permisos.editar} onCambio={onCambio} />
 
         <section className="space-y-2">
           <h3 className="text-[13px] font-semibold">Detalles</h3>
@@ -349,6 +381,12 @@ export function StockPanel({
             <Dato etiqueta="Unidad" valor={item.unidad} />
             <Dato etiqueta="Modelo" valor={item.modelo} />
             <Dato etiqueta="Compatible con" valor={item.compatibleCon} />
+            {!esAccesorio && (
+              <>
+                <Dato etiqueta="Modelos de impresora" valor={modelos.length > 0 ? modelos.map((m) => m.etiqueta).join(", ") : null} />
+                <Dato etiqueta="Color · tipo" valor={textoColorTipo(item)} />
+              </>
+            )}
             <Dato
               etiqueta="Costo unitario"
               valor={item.costoUnitario !== null ? `${MONEDAS[item.moneda]} ${item.costoUnitario.toLocaleString("en-US", { maximumFractionDigits: 2 })}` : null}

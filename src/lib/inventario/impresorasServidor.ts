@@ -1,6 +1,7 @@
 import "server-only";
 import type { createAdminClient } from "@/lib/supabase/admin";
 import {
+  COLORES_SUMINISTRO,
   COTIZACION_ABIERTA,
   type ColorSuministro,
   type CambioToner,
@@ -13,6 +14,7 @@ import {
   type TonerStock,
 } from "./impresoras";
 import type { UsoImpresora } from "./stock";
+import { esTipoCartucho, normalizarModelos } from "./tonerModelo";
 
 // Reading the monitored printers with the service role, shared by the
 // Impresoras tab's actions, the inventory alerts panel and the daily TI
@@ -291,19 +293,39 @@ export async function leerCambios(admin: Admin, recientes = 300): Promise<Cambio
   }
 }
 
+/** An inv_stock_items row (the model columns are missing before migration 20261203120000). */
+export interface TonerStockRow {
+  id: string;
+  nombre: string;
+  modelo: string | null;
+  compatible_con: string | null;
+  total: number;
+  minimo: number;
+  activo: boolean;
+  modelos_impresora?: string[] | null;
+  color_toner?: string | null;
+  tipo_suministro?: string | null;
+}
+
+export const aTonerStock = (r: TonerStockRow): TonerStock => ({
+  id: r.id,
+  nombre: r.nombre,
+  modelo: r.modelo,
+  compatibleCon: r.compatible_con,
+  total: r.total,
+  minimo: r.minimo,
+  activo: r.activo,
+  modelosImpresora: normalizarModelos(r.modelos_impresora ?? []),
+  colorToner: COLORES_SUMINISTRO.includes(r.color_toner as ColorSuministro) ? (r.color_toner as ColorSuministro) : null,
+  tipoSuministro: esTipoCartucho(r.tipo_suministro) ? r.tipo_suministro : null,
+});
+
 /** Every warehouse consumable (toner, ink, drums… — active or not, the screen filters). */
 export async function leerStockToner(admin: Admin): Promise<TonerStock[]> {
-  const { data, error } = await admin.from("inv_stock_items").select("id, nombre, modelo, compatible_con, total, minimo, activo").eq("tipo", "consumible").order("nombre");
+  // "*": the model columns only exist after migration 20261203120000.
+  const { data, error } = await admin.from("inv_stock_items").select("*").eq("tipo", "consumible").order("nombre");
   if (error) return [];
-  return ((data ?? []) as { id: string; nombre: string; modelo: string | null; compatible_con: string | null; total: number; minimo: number; activo: boolean }[]).map((r) => ({
-    id: r.id,
-    nombre: r.nombre,
-    modelo: r.modelo,
-    compatibleCon: r.compatible_con,
-    total: r.total,
-    minimo: r.minimo,
-    activo: r.activo,
-  }));
+  return ((data ?? []) as TonerStockRow[]).map(aTonerStock);
 }
 
 /** The printer supplies linked to each stock item ("which printers use it"), for the Consumibles tab. */

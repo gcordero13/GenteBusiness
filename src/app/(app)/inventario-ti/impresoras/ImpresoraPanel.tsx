@@ -18,6 +18,7 @@ import {
   type TonerStock,
 } from "@/lib/inventario/impresoras";
 import { suministroConStock } from "@/lib/inventario/impresorasStock";
+import type { ModeloConocido } from "@/lib/inventario/tonerModelo";
 import { Panel, fecha } from "../piezas";
 import { quitarMonitoreo } from "./actions";
 import { BOTON_PRIMARIO, BarraSuministro, InsigniaCotizacion, PildoraConexion, TEAL_TEXTO } from "./piezas";
@@ -31,6 +32,7 @@ export function ImpresoraPanel({
   impresora: i,
   cotizaciones,
   stock = [],
+  modelos = [],
   cambios = [],
   abiertas,
   ahora,
@@ -44,6 +46,8 @@ export function ImpresoraPanel({
   cotizaciones: Cotizacion[];
   /** Warehouse consumables the supplies can be linked to. */
   stock?: TonerStock[];
+  /** The models of the monitored printers (to register a consumable for this one). */
+  modelos?: ModeloConocido[];
   /** Cartridge changes (all printers; the panel shows this one's). */
   cambios?: CambioToner[];
   abiertas: Set<string>;
@@ -140,7 +144,7 @@ export function ImpresoraPanel({
                     Nivel {s.nivel} de {s.capacidad}
                   </p>
                 )}
-                {suministroConStock(s) && <SuministroAlmacen impresora={i} suministro={s} stock={stock} puedeEditar={puedeEditar} onCambio={onCambio} />}
+                {suministroConStock(s) && <SuministroAlmacen impresora={i} suministro={s} stock={stock} modelos={modelos} puedeEditar={puedeEditar} onCambio={onCambio} />}
               </div>
             ))
           )}

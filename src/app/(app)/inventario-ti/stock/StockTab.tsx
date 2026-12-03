@@ -1,12 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Plus, Printer, Search } from "lucide-react";
+import { AlertTriangle, Plus, Printer, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { sinAcentos } from "@/lib/inventario/lista";
 import { asignadosPorItem, estadoStock, resumenStock, TIPOS_STOCK, type DatosStock, type EstadoStock, type ItemStock, type TipoStock } from "@/lib/inventario/stock";
 import { formatoRD } from "@/lib/inventario/valor";
+import { avisoConsumible, consumoDelAlmacen, opcionesModelos, textoColorTipo } from "@/lib/inventario/tonerModelo";
 import type { PropsPestanaCostos } from "../costos/props";
 import { Insignia } from "../piezas";
 import { cargarStock } from "./actions";
@@ -75,7 +76,7 @@ export function StockTab({ tipo, permisos, contactos }: PropsPestanaCostos & { t
   const [soloBajo, setSoloBajo] = useState(false);
   const [inactivos, setInactivos] = useState(false);
   const [abiertoId, setAbiertoId] = useState<string | null>(null);
-  const [editando, setEditando] = useState<{ item: ItemStock | null } | null>(null);
+  const [editando, setEditando] = useState<{ item: ItemStock | null; destacarModelos?: boolean } | null>(null);
 
   const recargar = useCallback(() => cargarStock(tipo).then(setDatos), [tipo]);
   useEffect(() => {
@@ -89,16 +90,14 @@ export function StockTab({ tipo, permisos, contactos }: PropsPestanaCostos & { t
   const t = TIPOS_STOCK[tipo];
   const esAccesorio = tipo === "accesorio";
   const asignados = useMemo(() => asignadosPorItem(datos?.asignaciones ?? []), [datos]);
-  // Toner: the printers that use each item (Impresoras, 2026-12-03).
+  // Toner: the printers that use each item, by model or by their own link
+  // (Impresoras, 2026-12-03), and the known printer models.
+  const consumo = useMemo(() => (datos && !esAccesorio ? consumoDelAlmacen(datos) : null), [datos, esAccesorio]);
   const impresorasDe = useMemo(() => {
     const m = new Map<string, string[]>();
-    for (const u of datos?.usos ?? []) {
-      const lista = m.get(u.itemId) ?? [];
-      if (!lista.includes(u.impresora)) lista.push(u.impresora);
-      m.set(u.itemId, lista);
-    }
+    for (const [itemId, usos] of consumo?.usos ?? []) m.set(itemId, [...new Set(usos.map((u) => u.impresora))]);
     return m;
-  }, [datos]);
+  }, [consumo]);
 
   const filas = useMemo(() => {
     const texto = sinAcentos(q.trim());
@@ -190,8 +189,16 @@ export function StockTab({ tipo, permisos, contactos }: PropsPestanaCostos & { t
               </tr>
             )}
             {filas.map(({ item: i, asignados: n, e }) => {
-              const sub = esAccesorio ? i.modelo : i.compatibleCon && `Compatible con ${i.compatibleCon}`;
+              // Consumables for printer models: "Para RICOH IM C300 · Negro"; else the free text.
+              const modelos = consumo && (i.modelosImpresora?.length ?? 0) > 0 ? opcionesModelos(consumo.conocidos, i.modelosImpresora).filter((m) => i.modelosImpresora?.includes(m.clave)) : [];
+              const sub = esAccesorio
+                ? i.modelo
+                : modelos.length > 0
+                  ? [`Para ${modelos.map((m) => m.etiqueta).join(", ")}`, textoColorTipo(i)].filter(Boolean).join(" · ")
+                  : i.compatibleCon && `Compatible con ${i.compatibleCon}`;
+              const choca = (consumo?.choques.get(i.id) ?? []).length > 0;
               const usan = esAccesorio ? [] : (impresorasDe.get(i.id) ?? []);
+              const aviso = consumo ? avisoConsumible(i, consumo.conocidos) : null;
               return (
                 <tr key={i.id} className={cn("cursor-pointer hover:bg-muted/40", !i.activo && "opacity-60")} onClick={() => setAbiertoId(i.id)}>
                   <td className="px-3 py-2.5">
@@ -212,6 +219,32 @@ export function StockTab({ tipo, permisos, contactos }: PropsPestanaCostos & { t
                         </span>
                       </p>
                     )}
+                    {choca && (
+                      <span className="mt-1 mr-1 inline-flex max-w-full items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] leading-4 font-semibold text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+                        <AlertTriangle className="size-3 shrink-0" aria-hidden />
+                        <span className="truncate">Choca con otro del mismo modelo y color</span>
+                      </span>
+                    )}
+                    {aviso &&
+                      (permisos.editar ? (
+                        <button
+                          type="button"
+                          className="mt-1 inline-flex max-w-full items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-left text-[11px] leading-4 font-semibold text-amber-800 hover:bg-amber-200 dark:bg-amber-950 dark:text-amber-300 dark:hover:bg-amber-900"
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            setEditando({ item: i, destacarModelos: true });
+                          }}
+                          title={aviso.tipo === "sin_modelo" && aviso.sugerencias.length > 0 ? `¿Es ${aviso.sugerencias.map((m) => m.etiqueta).join(" o ")}?` : undefined}
+                        >
+                          <AlertTriangle className="size-3 shrink-0" aria-hidden />
+                          <span className="truncate">{aviso.tipo === "sin_modelo" ? "No coincide con ninguna impresora — elige el modelo" : "Falta el color — elígelo"}</span>
+                        </button>
+                      ) : (
+                        <span className="mt-1 inline-flex max-w-full items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] leading-4 font-semibold text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+                          <AlertTriangle className="size-3 shrink-0" aria-hidden />
+                          <span className="truncate">{aviso.tipo === "sin_modelo" ? "No coincide con ninguna impresora" : "Falta el color"}</span>
+                        </span>
+                      ))}
                   </td>
                   {esAccesorio ? (
                     <>
@@ -246,6 +279,10 @@ export function StockTab({ tipo, permisos, contactos }: PropsPestanaCostos & { t
             setAbiertoId(null);
             setEditando({ item: abierto });
           }}
+          onElegirModelo={() => {
+            setAbiertoId(null);
+            setEditando({ item: abierto, destacarModelos: true });
+          }}
         />
       )}
       {editando && (
@@ -254,6 +291,8 @@ export function StockTab({ tipo, permisos, contactos }: PropsPestanaCostos & { t
           item={editando.item}
           ubicaciones={datos.ubicaciones}
           puedeBorrar={permisos.administrar}
+          modelos={consumo?.conocidos}
+          destacarModelos={editando.destacarModelos}
           onCerrar={() => setEditando(null)}
           onGuardado={recargar}
         />

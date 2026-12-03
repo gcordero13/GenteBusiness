@@ -3,6 +3,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { fechaRD, leerLecturas, momentoLectura, type LecturaImpresora } from "@/lib/inventario/impresorasContrato";
 import { HORAS_VENTANA_CAMBIO, cambioReciente, detalleCambioToner, detectarCambios } from "@/lib/inventario/impresorasStock";
 import type { TipoSuministro } from "@/lib/inventario/impresoras";
+import { leerStockToner } from "@/lib/inventario/impresorasServidor";
+import { tonerParaSuministro } from "@/lib/inventario/tonerModelo";
 import { isAuthorizedAccessAgent } from "@/app/api/control-acceso/auth";
 
 // POST { lecturas: [...] }: what the agent read from each printer (one batch).
@@ -19,6 +21,12 @@ import { isAuthorizedAccessAgent } from "@/app/api/control-acceso/auth";
 // "sin existencia"). A change of the same supply within 6 h is a re-posted
 // reading and is skipped here and again inside the function. Supplies are
 // upserted (not deleted and inserted) so their stock link survives.
+//
+// Toner by printer model (2026-12-03): the item taken out is the supply's
+// own link when TI set one, else the single active consumable whose models
+// include the printer's (the model it reports, else the inventory's) and
+// whose color (or type, for a supply without color) matches. Two or more
+// candidates: none is taken and the change is "sin existencia".
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -36,30 +44,39 @@ async function registrarCambios(admin: Admin, l: LecturaImpresora, previos: Sumi
   if (cambios.length === 0) return;
   const ventana = HORAS_VENTANA_CAMBIO * 3_600_000;
   const t = Date.parse(momento);
-  const [{ data: activo }, recientes] = await Promise.all([
-    admin.from("inv_activos").select("id, nombre").eq("id", l.id).maybeSingle(),
+  const [{ data: activo }, recientes, stock] = await Promise.all([
+    admin.from("inv_activos").select("id, nombre, modelo").eq("id", l.id).maybeSingle(),
     admin
       .from("inv_impresora_cambios")
       .select("suministro_indice, detectado_at")
       .eq("activo_id", l.id)
       .gt("detectado_at", new Date(t - ventana).toISOString())
       .lt("detectado_at", new Date(t + ventana).toISOString()),
+    leerStockToner(admin),
   ]);
   if (recientes.error) {
     console.error("[impresoras] no se pudieron leer los cambios de tóner", recientes.error.message);
     return;
   }
   const yaRegistrados = ((recientes.data ?? []) as { suministro_indice: number; detectado_at: string }[]).map((c) => ({ indice: c.suministro_indice, detectadoAt: c.detectado_at }));
-  const impresora = (activo as { nombre: string } | null)?.nombre ?? l.modelo ?? "la impresora";
+  const fila = activo as { nombre: string; modelo?: string | null } | null;
+  const impresora = fila?.nombre ?? l.modelo ?? "la impresora";
   const vinculo = new Map(previos.map((p) => [p.indice, p.stock_item_id ?? null]));
+  // The model just reported, else the inventory's; the supplies of this reading.
+  const conModelo = { modelo: fila?.modelo ?? null, modeloReportado: l.modelo, suministros: l.suministros };
 
   for (const c of cambios) {
     if (cambioReciente(yaRegistrados, c.indice, momento)) continue;
+    const suministro = l.suministros.find((s) => s.indice === c.indice);
+    const toner = tonerParaSuministro(conModelo, { tipo: c.tipo, color: suministro?.color ?? null, stockItemId: vinculo.get(c.indice) ?? null }, stock);
+    if (toner.ambiguo.length > 0) {
+      console.warn(`[impresoras] varios consumibles coinciden con ${impresora} (${c.nombre}): ${toner.ambiguo.map((i) => i.nombre).join(", ")}`);
+    }
     const { error } = await admin.rpc("inv_registrar_cambio_toner", {
       p_activo_id: l.id,
       p_indice: c.indice,
       p_suministro: c.nombre,
-      p_stock_item_id: vinculo.get(c.indice) ?? null,
+      p_stock_item_id: toner.itemId,
       p_porcentaje_antes: c.antes,
       p_porcentaje_despues: c.despues,
       p_contador_paginas: l.contador_paginas,

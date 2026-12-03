@@ -251,6 +251,128 @@ describe("StockTab", () => {
     expect(within(panel).queryByRole("button", { name: /Devolver/ })).toBeNull();
   });
 
+  describe("toner por modelo de impresora", () => {
+    const sum = (indice: number, nombre: string, color: "negro" | "cian" | null, porcentaje: number, stockItemId: string | null = null) => ({
+      indice,
+      nombre,
+      tipo: "toner" as const,
+      color,
+      porcentaje,
+      nivel: porcentaje,
+      capacidad: 100,
+      stockItemId,
+    });
+    // The real models: three IM C300 (one with its own exception) and the HP M127fn.
+    function porModelo(permisos = TODO): DatosStock {
+      return {
+        permisos,
+        items: [
+          item({ id: "negro", tipo: "consumible", nombre: "Tóner negro RICOH IM C300", compatibleCon: "RICOH IM C300", total: 3, minimo: 1, modelosImpresora: ["RICOH IM C300"], colorToner: "negro", tipoSuministro: "toner" }),
+          item({ id: "legado", tipo: "consumible", nombre: "Tóner negro genérico", categoria: "Tóner", compatibleCon: "RICO IM 300", total: 2, minimo: 1 }),
+          item({ id: "hp", tipo: "consumible", nombre: "Tóner HP 83A", compatibleCon: "HP Laserjet Pro MFP M127fn", total: 1, minimo: 1, modelosImpresora: ["HP LASERJET PRO MFP M127FN"], tipoSuministro: "toner" }),
+          item({ id: "p", tipo: "consumible", nombre: "Papel térmico", total: 40, minimo: 10 }),
+        ],
+        asignaciones: [],
+        movimientos: [],
+        ubicaciones: [],
+        tasaUsd: 60,
+        impresoras: [
+          { activoId: "c300-a", nombre: "RICOH IM C300 Tecnología", modelo: "RICO IM 300", modeloReportado: "RICOH IM C300", suministros: [sum(1, "Black Toner", "negro", 62), sum(2, "Cyan Toner", "cian", 9)] },
+          { activoId: "c300-b", nombre: "RICOH IM C300 Contabilidad", modelo: "RICOH IM300", modeloReportado: "RICOH IM C300", suministros: [sum(1, "Black Toner", "negro", 18, "legado")] },
+          { activoId: "c300-c", nombre: "RICOH IM C300 Gerencia", modelo: null, modeloReportado: "RICOH IM C300", suministros: [sum(1, "Black Toner", "negro", 90)] },
+          { activoId: "hp-1", nombre: "HP M127fn Recepción", modelo: "HP Laserjet Pro MFP M127fn", modeloReportado: "HP LaserJet Pro MFP M127fn", suministros: [sum(1, "Black Cartridge HP CF283A", null, 47)] },
+        ],
+        usos: [
+          { itemId: "legado", activoId: "c300-b", impresora: "RICOH IM C300 Contabilidad", suministro: "Black Toner", indice: 1, color: "negro", porcentaje: 18, activa: true },
+          { itemId: "negro", activoId: "viejo", impresora: "RICOH IM C300 Almacén", suministro: "Black Toner", indice: 1, color: "negro", porcentaje: 55, activa: false },
+        ],
+      };
+    }
+
+    it("lists the printers of its models and the exceptions, marking each", async () => {
+      acciones.cargarStock.mockResolvedValue(porModelo());
+      montar("consumible");
+      await screen.findByText("Papel térmico");
+      expect(within(fila("Tóner negro RICOH IM C300")).getByText("Lo usan: RICOH IM C300 Gerencia, RICOH IM C300 Tecnología y 1 más")).toBeTruthy();
+      expect(within(fila("Tóner HP 83A")).getByText("Lo usa: HP M127fn Recepción")).toBeTruthy();
+      // Searching a printer finds the toner its model uses.
+      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "gerencia" } });
+      expect(screen.queryByText("Tóner HP 83A")).toBeNull();
+      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "" } });
+
+      const panel = await abrir("Tóner negro RICOH IM C300");
+      expect(within(panel).getByText("Lo usan (3 impresoras)")).toBeTruthy();
+      const filas = within(panel).getAllByRole("listitem").filter((li) => li.textContent?.includes("RICOH IM C300 "));
+      expect(filas.map((li) => [li.querySelector("span.font-medium")?.textContent, within(li).queryByText("por modelo") ? "modelo" : "impresora"])).toEqual([
+        ["RICOH IM C300 Gerencia", "modelo"],
+        ["RICOH IM C300 Tecnología", "modelo"],
+        ["RICOH IM C300 Almacén", "impresora"],
+      ]);
+      expect(within(filas[0]).getByText("90 %")).toBeTruthy();
+      // Only the exception can be removed from here.
+      expect(within(panel).getAllByRole("button", { name: /^Quitar de/ }).map((b) => b.getAttribute("aria-label"))).toEqual(["Quitar de RICOH IM C300 Almacén (Black Toner)"]);
+      expect(within(panel).getByText("Modelos de impresora").nextElementSibling?.textContent).toBe("RICOH IM C300");
+      expect(within(panel).getByText("Color · tipo").nextElementSibling?.textContent).toBe("Negro · Tóner");
+    });
+
+    it("flags an item that matches no printer model and fixes it from the suggestion", async () => {
+      acciones.cargarStock.mockResolvedValue(porModelo());
+      montar("consumible");
+      await screen.findByText("Papel térmico");
+      expect(within(fila("Papel térmico")).queryByText(/No coincide/)).toBeNull();
+      expect(within(fila("Tóner negro RICOH IM C300")).queryByText(/No coincide/)).toBeNull();
+      const chip = within(fila("Tóner negro genérico")).getByRole("button", { name: /No coincide con ninguna impresora — elige el modelo/ });
+      expect(chip.getAttribute("title")).toBe("¿Es RICOH IM C300?");
+      fireEvent.click(chip);
+      const dialogo = await screen.findByRole("dialog", { name: "Editar Tóner negro genérico" });
+      expect(within(dialogo).getByText(/Según “RICO IM 300”, parece ser:/)).toBeTruthy();
+      const modelos = within(dialogo).getByRole("group", { name: "Modelos de impresora compatibles" });
+      expect(within(modelos).getByRole("checkbox", { name: /RICOH IM C300/ })).not.toBeChecked();
+      expect(within(modelos).getByRole("checkbox", { name: /RICOH IM C300/ }).closest("label")?.textContent).toContain("3 impresoras");
+      fireEvent.click(within(dialogo).getByRole("button", { name: "Usar RICOH IM C300" }));
+      expect(within(modelos).getByRole("checkbox", { name: /RICOH IM C300/ })).toBeChecked();
+      expect(within(dialogo).queryByRole("button", { name: "Usar RICOH IM C300" })).toBeNull();
+      // Color and type come from its name and category.
+      expect(within(dialogo).getByRole("combobox", { name: "Color" })).toHaveValue("negro");
+      expect(within(dialogo).getByRole("combobox", { name: "Tipo" })).toHaveValue("toner");
+      fireEvent.click(within(dialogo).getByRole("button", { name: "Guardar" }));
+      await waitFor(() =>
+        expect(acciones.guardarItem).toHaveBeenCalledWith(expect.objectContaining({ id: "legado", modelosImpresora: ["RICOH IM C300"], colorToner: "negro", tipoSuministro: "toner", compatibleCon: "RICO IM 300" })),
+      );
+    });
+
+    it("warns in the panel and about collisions for the same model and color", async () => {
+      const d = porModelo();
+      d.items[1] = { ...d.items[1], modelosImpresora: ["RICOH IM C300"], colorToner: "negro" };
+      acciones.cargarStock.mockResolvedValue(d);
+      montar("consumible");
+      const panel = await abrir("Tóner negro genérico");
+      // Now it fits the model: no warning, and it collides with the other black C300 toner.
+      expect(within(panel).queryByText(/No coincide/)).toBeNull();
+      const nota = within(panel).getByText("Choca con otro consumible del mismo modelo y color").closest("[role=note]") as HTMLElement;
+      expect(within(nota).getByText("RICOH IM C300 Gerencia (Black Toner): también Tóner negro RICOH IM C300")).toBeTruthy();
+      // Contabilidad keeps its own link: still listed as an exception.
+      expect(within(panel).getByText("asignado a esta impresora")).toBeTruthy();
+    });
+
+    it("shows the warning box with 'Elegir el modelo', and only the chip without Editar", async () => {
+      acciones.cargarStock.mockResolvedValue(porModelo());
+      const { unmount } = montar("consumible");
+      const panel = await abrir("Tóner negro genérico");
+      expect(within(panel).getByText("No coincide con ninguna impresora — elige el modelo")).toBeTruthy();
+      expect(within(panel).getByText("¿Es RICOH IM C300?")).toBeTruthy();
+      fireEvent.click(within(panel).getByRole("button", { name: "Elegir el modelo" }));
+      expect(await screen.findByRole("dialog", { name: "Editar Tóner negro genérico" })).toBeTruthy();
+      unmount();
+
+      acciones.cargarStock.mockResolvedValue(porModelo(SOLO_VER));
+      montar("consumible", SOLO_VER);
+      await screen.findByText("Papel térmico");
+      expect(within(fila("Tóner negro genérico")).getByText("No coincide con ninguna impresora")).toBeTruthy();
+      expect(within(fila("Tóner negro genérico")).queryByRole("button", { name: /No coincide/ })).toBeNull();
+    });
+  });
+
   describe("Asignar a impresora (consumables)", () => {
     const suministro = (indice: number, nombre: string, color: "negro" | "cian" | null, porcentaje: number | null, stockItemId: string | null = null, tipo: "toner" | "tambor" = "toner") => ({
       indice,
@@ -313,6 +435,21 @@ describe("StockTab", () => {
       await waitFor(() => expect(impresoras.vincularStock).toHaveBeenCalledWith("hp", 1, "t"));
       await waitFor(() => expect(acciones.cargarStock).toHaveBeenCalledTimes(2));
       await waitFor(() => expect(within(panel).queryByLabelText("Impresora")).toBeNull());
+    });
+
+    it("a cartridge that already uses the item by model can't be picked; another model's item is named", async () => {
+      const d = consumibles();
+      d.items.push(item({ id: "c300", tipo: "consumible", nombre: "Tóner negro RICOH IM C300", total: 2, minimo: 1, modelosImpresora: ["RICOH IM C300"], colorToner: "negro" }));
+      acciones.cargarStock.mockResolvedValue(d);
+      montar("consumible");
+      const panel = await abrir("Tóner negro RICOH IM C300");
+      fireEvent.click(within(panel).getByRole("button", { name: /Asignar a impresora/ }));
+      const negro = (await within(panel).findByRole("radio", { name: "Black Toner (62 %)" })) as HTMLInputElement;
+      expect(negro.disabled).toBe(true);
+      expect(within(negro.closest("label") as HTMLElement).getByText("Ya lo usa por modelo")).toBeTruthy();
+      expect(within(panel).getByText(/Solo para excepciones: las impresoras de sus modelos ya lo usan/)).toBeTruthy();
+      // The cyan cartridge is free: preselected as the only one.
+      expect((within(panel).getByRole("radio", { name: "Cyan Toner (9 %)" }) as HTMLInputElement).checked).toBe(true);
     });
 
     it("switches printers and warns when it replaces another item's link", async () => {

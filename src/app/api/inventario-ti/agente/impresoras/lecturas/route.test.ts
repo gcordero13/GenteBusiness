@@ -219,6 +219,62 @@ describe("cartridge changes (toner in the warehouse)", () => {
     expect(rpcs()).toHaveLength(1);
   });
 
+  describe("toner by printer model", () => {
+    // The warehouse: one black item for every RICOH IM C300 (as reported), a
+    // HP mono toner without color, and a cyan item of another model.
+    beforeEach(() => {
+      fake.db.inv_activos = [{ id: A1, nombre: "RICOH IM C300 Tecnología", modelo: "RICO IM 300" }];
+      fake.db.inv_stock_items = [
+        { id: "negro-c300", tipo: "consumible", nombre: "Tóner negro RICOH IM C300", modelo: "842381", compatible_con: "RICO IM 300", total: 3, minimo: 1, activo: true, modelos_impresora: ["RICOH IM C300"], color_toner: "negro", tipo_suministro: "toner" },
+        { id: "cian-2010", tipo: "consumible", nombre: "Tóner cian RICOH IM C2010", modelo: null, compatible_con: null, total: 1, minimo: 1, activo: true, modelos_impresora: ["RICOH IM C2010"], color_toner: "cian", tipo_suministro: "toner" },
+        { id: "hp-83a", tipo: "consumible", nombre: "Tóner HP 83A", modelo: "CF283A", compatible_con: "HP Laserjet Pro MFP M127fn", total: 2, minimo: 1, activo: true, modelos_impresora: ["HP LASERJET PRO MFP M127FN"], color_toner: null, tipo_suministro: "toner" },
+        { id: "mouse", tipo: "accesorio", nombre: "Mouse", modelo: null, compatible_con: null, total: 5, minimo: 1, activo: true, modelos_impresora: ["RICOH IM C300"], color_toner: "negro", tipo_suministro: null },
+      ];
+      fake.db.inv_impresora_suministros[0].stock_item_id = null;
+    });
+
+    it("takes the unit from the consumable of the printer's reported model and color", async () => {
+      await llamar({ lecturas: [lectura(100, 30)] });
+      expect(rpcs().map((o) => o.valores)).toEqual([expect.objectContaining({ p_indice: 1, p_stock_item_id: "negro-c300" })]);
+      // The supply stays without its own link: it uses the model's.
+      expect(fake.db.inv_impresora_suministros.find((x) => x.activo_id === A1 && x.indice === 1)?.stock_item_id).toBeNull();
+    });
+
+    it("the printer's own link still wins, and another model's or color's item is never used", async () => {
+      fake.db.inv_impresora_suministros[0].stock_item_id = "stk-1";
+      await llamar({ lecturas: [lectura(100, 95)] });
+      const valores = rpcs().map((o) => o.valores as Record<string, unknown>);
+      expect(valores.map((v) => [v.p_indice, v.p_stock_item_id])).toEqual([
+        [1, "stk-1"],
+        [2, null],
+      ]);
+    });
+
+    it("two consumables for the same model and color: none is taken", async () => {
+      fake.db.inv_stock_items.push({ id: "negro-gen", tipo: "consumible", nombre: "Genérico negro C300", modelo: null, compatible_con: null, total: 9, minimo: 1, activo: true, modelos_impresora: ["RICOH IM C300"], color_toner: "negro", tipo_suministro: null });
+      const aviso = vi.spyOn(console, "warn").mockImplementation(() => {});
+      await llamar({ lecturas: [lectura(100, 30)] });
+      expect(rpcs().map((o) => o.valores)).toEqual([expect.objectContaining({ p_indice: 1, p_stock_item_id: null })]);
+      expect(aviso).toHaveBeenCalledWith(expect.stringContaining("Genérico negro C300, Tóner negro RICOH IM C300"));
+      aviso.mockRestore();
+    });
+
+    it("falls back to the inventory model when the reading has none, and a mono toner without color matches by type", async () => {
+      fake.db.inv_activos = [{ id: A1, nombre: "HP Recepción", modelo: "HP Laserjet Pro MFP M127fn" }];
+      fake.db.inv_impresora_suministros = [{ activo_id: A1, indice: 1, nombre: "Black Cartridge HP CF283A", tipo: "toner", color: null, porcentaje: 4, stock_item_id: null }];
+      await llamar({
+        lecturas: [lecturaOk({ modelo: null, suministros: [{ indice: 1, nombre: "Black Cartridge HP CF283A", tipo: "toner", color: null, nivel: 100, capacidad: 100, porcentaje: 100 }] })],
+      });
+      expect(rpcs().map((o) => o.valores)).toEqual([expect.objectContaining({ p_indice: 1, p_stock_item_id: "hp-83a", p_detalle: "Cambio de tóner detectado en HP Recepción (Black Cartridge HP CF283A): de 4 % a 100 %" })]);
+    });
+
+    it("works before the model columns exist (no match, explicit links only)", async () => {
+      for (const r of fake.db.inv_stock_items) for (const col of ["modelos_impresora", "color_toner", "tipo_suministro"]) delete r[col];
+      await llamar({ lecturas: [lectura(100, 30)] });
+      expect(rpcs().map((o) => o.valores)).toEqual([expect.objectContaining({ p_indice: 1, p_stock_item_id: null })]);
+    });
+  });
+
   it("a failed change never loses the reading", async () => {
     fake.fallar("inv_registrar_cambio_toner", "rpc");
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
